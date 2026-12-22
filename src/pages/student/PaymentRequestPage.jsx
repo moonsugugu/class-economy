@@ -4,7 +4,8 @@ import {
   addDoc, collection, onSnapshot, query, where, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { fmt } from '../../lib/util';
+import { fmt, parseAmount } from '../../lib/util';
+import Icon from '../../components/Icon.jsx';
 
 const STATUS_LABEL = {
   pending: ['대기 중', 'bg-amber-100 text-amber-700'],
@@ -69,9 +70,9 @@ export default function PaymentRequestPage() {
   const submit = async (event) => {
     event.preventDefault();
     if (busy) return;
-    const value = Math.floor(Number(amount));
+    const value = parseAmount(amount);
     const text = reason.trim();
-    if (!value || value < 1) return flash('err', '지급받을 금액을 입력해 주세요.');
+    if (!value) return flash('err', '지급받을 금액을 1 이상의 숫자로 소수점 없이 입력해 주세요.');
     if (!text) return flash('err', '지급 이유를 적어 주세요.');
     setBusy(true);
     try {
@@ -97,9 +98,9 @@ export default function PaymentRequestPage() {
   const submitPayment = async (event) => {
     event.preventDefault();
     if (submissionBusy) return;
-    const value = Math.floor(Number(submissionAmount));
+    const value = parseAmount(submissionAmount);
     const text = submissionReason.trim();
-    if (!value || value < 1) return flash('err', '제출할 금액을 입력해 주세요.');
+    if (!value) return flash('err', '제출할 금액을 1 이상의 숫자로 소수점 없이 입력해 주세요.');
     if (value > Math.max(0, Number(student.cash) || 0)) return flash('err', '현재 내 현금보다 많이 제출할 수 없어요.');
     if (!text) return flash('err', '제출 사유를 적어 주세요.');
     setSubmissionBusy(true);
@@ -125,8 +126,8 @@ export default function PaymentRequestPage() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-3xl bg-gradient-to-r from-sky-500 to-indigo-500 p-6 text-white shadow-lg">
-        <div className="text-4xl">🧾</div>
+      <div className="rounded-3xl bg-sky-700 p-6 text-white shadow-lg">
+        <Icon name="receipt" size={34} />
         <h2 className="mt-2 text-2xl">지급요청서 쓰기</h2>
         <p className="mt-1 text-sm text-white/80">필요한 금액과 이유를 적어 선생님께 보내 보세요.</p>
         {(pending.length > 0 || pendingSubmissions.length > 0) && (
@@ -148,7 +149,7 @@ export default function PaymentRequestPage() {
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
               placeholder="예: 100"
-              className="w-full rounded-xl border-2 border-gray-200 px-3 py-3 outline-none focus:border-indigo-400"
+              className="w-full rounded-xl border border-gray-200 px-3 py-3 outline-none focus:border-indigo-400"
             />
             <span className="shrink-0 text-gray-500">{klass.currency}</span>
           </div>
@@ -161,7 +162,7 @@ export default function PaymentRequestPage() {
             placeholder="예: 학급 행사 준비물을 샀어요."
             maxLength={200}
             rows={3}
-            className="w-full resize-none rounded-xl border-2 border-gray-200 px-3 py-3 outline-none focus:border-indigo-400"
+            className="w-full resize-none rounded-xl border border-gray-200 px-3 py-3 outline-none focus:border-indigo-400"
           />
         </div>
         <button disabled={busy} className="w-full rounded-2xl bg-indigo-500 py-3 text-lg font-bold text-white shadow hover:bg-indigo-600 disabled:opacity-40">
@@ -171,7 +172,7 @@ export default function PaymentRequestPage() {
 
       <form onSubmit={submitPayment} className="rounded-3xl bg-white p-5 shadow space-y-4">
         <div>
-          <h3 className="text-xl text-emerald-700">💸 선생님께 제출하기</h3>
+          <h3 className="text-xl">선생님께 제출하기</h3>
           <p className="mt-1 text-sm text-gray-400">내 현금으로 선생님께 납부할 금액과 사유를 적어 주세요. 선생님 확인 후 공동기금으로 들어가요.</p>
         </div>
         <div>
@@ -183,7 +184,7 @@ export default function PaymentRequestPage() {
               value={submissionAmount}
               onChange={(event) => setSubmissionAmount(event.target.value)}
               placeholder="예: 100"
-              className="w-full rounded-xl border-2 border-gray-200 px-3 py-3 outline-none focus:border-emerald-400"
+              className="w-full rounded-xl border border-gray-200 px-3 py-3 outline-none focus:border-emerald-400"
             />
             <span className="shrink-0 text-gray-500">{klass.currency}</span>
           </div>
@@ -197,7 +198,7 @@ export default function PaymentRequestPage() {
             placeholder="예: 학급 공동기금에 보태고 싶어요."
             maxLength={200}
             rows={3}
-            className="w-full resize-none rounded-xl border-2 border-gray-200 px-3 py-3 outline-none focus:border-emerald-400"
+            className="w-full resize-none rounded-xl border border-gray-200 px-3 py-3 outline-none focus:border-emerald-400"
           />
         </div>
         <button disabled={submissionBusy} className="w-full rounded-2xl bg-emerald-500 py-3 text-lg font-bold text-white shadow hover:bg-emerald-600 disabled:opacity-40">

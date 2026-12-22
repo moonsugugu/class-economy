@@ -265,7 +265,7 @@ export function usedTicks(market) {
   return market.tickDate === todayKey() ? (market.tickCount || 0) : 0;
 }
 
-export const MARKET_LABEL = { KR: '🇰🇷', US: '🇺🇸', CUSTOM: '🏫' };
+export const MARKET_LABEL = { KR: '한국', US: '미국', CUSTOM: '우리 반' };
 
 const READER_BASE_URL = 'https://r.jina.ai/https://query1.finance.yahoo.com/v7/finance/spark';
 const READER_BATCH_SIZE = 20;

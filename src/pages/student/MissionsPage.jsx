@@ -3,6 +3,7 @@ import { collection, doc, onSnapshot, orderBy, query, runTransaction, where } fr
 import { useOutletContext } from 'react-router-dom';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
+import Icon from '../../components/Icon.jsx';
 
 const remainingLabel = (deadlineAt, now) => {
   const left = Math.max(0, Number(deadlineAt) - now);
@@ -90,9 +91,9 @@ export default function MissionsPage() {
 
   return (
     <div className="space-y-4">
-      <section className="rounded-3xl bg-gradient-to-r from-indigo-500 via-blue-500 to-cyan-400 p-5 text-white shadow-xl">
+      <section className="rounded-3xl bg-indigo-700 p-5 text-white shadow-xl">
         <div className="flex items-center gap-3">
-          <span className="text-4xl">🎯</span>
+          <Icon name="target" size={34} />
           <div>
             <h1 className="text-2xl font-bold">오늘의 미션</h1>
             <p className="text-sm text-white/80">미션을 수행한 뒤 제한 시간 안에 완료 버튼을 눌러 주세요.</p>
@@ -106,7 +107,7 @@ export default function MissionsPage() {
         const closed = mission.status === 'closed';
         const canComplete = !submission && !expired && !closed;
         return (
-          <section key={mission.id} className={`rounded-3xl bg-white p-5 shadow-md border-2 ${canComplete ? 'border-indigo-100' : 'border-gray-100'}`}>
+          <section key={mission.id} className={`rounded-3xl bg-white p-5 shadow-md border ${canComplete ? 'border-indigo-100' : 'border-gray-100'}`}>
             <div className="flex items-start gap-3">
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -118,8 +119,8 @@ export default function MissionsPage() {
                 </div>
                 <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-gray-600">{mission.description}</p>
                 <div className="mt-3 flex flex-wrap gap-3 text-xs text-gray-400">
-                  <span>🎁 상금 {fmt(mission.reward || 0)} {klass.currency}</span>
-                  <span className={expired || closed ? 'text-rose-500' : 'text-indigo-500'}>⏱️ {closed ? '미션 종료' : remainingLabel(mission.deadlineAt, now)}</span>
+                  <span>상금 {fmt(mission.reward || 0)} {klass.currency}</span>
+                  <span className={expired || closed ? 'text-rose-500' : 'text-indigo-500'}><Icon name="clock" size={14} className="mr-1 -mt-0.5" />{closed ? '미션 종료' : remainingLabel(mission.deadlineAt, now)}</span>
                   <span>마감 {dateLabel(mission.deadlineAt)}</span>
                 </div>
               </div>

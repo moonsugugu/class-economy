@@ -18,7 +18,7 @@ import {
 } from '../../lib/lottery';
 
 const card = 'rounded-3xl bg-white p-6 shadow';
-const input = 'rounded-xl border-2 border-gray-200 px-3 py-2 outline-none focus:border-fuchsia-400';
+const input = 'rounded-xl border border-gray-200 px-3 py-2 outline-none focus:border-fuchsia-400';
 
 export default function LotteryTab({ klass }) {
   const [students, setStudents] = useState([]);
@@ -148,6 +148,7 @@ export default function LotteryTab({ klass }) {
       let paid = 0;
       let recipients = [];
       await runTransaction(db, async (tx) => {
+        paid = 0; // 충돌로 다시 실행될 때 이전 시도의 합계가 남지 않게 해요.
         const classSnap = await tx.get(classRef);
         const currentClass = classSnap.exists() ? classSnap.data() : {};
         const fund = Math.max(0, Math.floor(Number(currentClass.lotterySupportFund) || 0));
@@ -175,7 +176,7 @@ export default function LotteryTab({ klass }) {
           createdAt: serverTimestamp(),
         });
       });
-      flash(`🎁 ${fmt(paid)}${klass.currency}를 하위 ${recipients.length}명에게 배부했어요.`);
+      flash(`${fmt(paid)}${klass.currency}를 하위 ${recipients.length}명에게 배부했어요.`);
     } catch (error) {
       flash(`지원금 배부 실패: ${error.message}`);
     } finally {
@@ -185,9 +186,9 @@ export default function LotteryTab({ klass }) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-3xl bg-gradient-to-r from-fuchsia-500 to-indigo-600 p-6 text-white shadow-lg">
+      <div className="rounded-3xl bg-fuchsia-700 p-6 text-white shadow-lg">
         <div className="flex flex-wrap items-end gap-4">
-          <div className="flex-1"><div className="text-white/75">학생 복권 운영</div><h2 className="text-3xl">🎟️ 복권</h2></div>
+          <div className="flex-1"><div className="text-white/75">학생 복권 운영</div><h2 className="text-3xl">복권</h2></div>
           <div className="text-right"><div className="text-sm text-white/70">현재 지원금</div><div className="text-3xl font-bold">{fmt(supportFund)} <span className="text-base">{klass.currency}</span></div></div>
         </div>
         <div className="mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
@@ -199,7 +200,7 @@ export default function LotteryTab({ klass }) {
       </div>
 
       <form onSubmit={saveSettings} className={`${card} space-y-4`}>
-        <div><h3 className="text-xl text-fuchsia-700">복권 설정</h3><p className="mt-1 text-xs text-gray-400">확률은 퍼센트 단위입니다. 기본 0.01%는 1만 장 중 1장 정도의 확률이에요.</p></div>
+        <div><h3 className="text-xl">복권 설정</h3><p className="mt-1 text-xs text-gray-400">확률은 퍼센트 단위입니다. 기본 0.01%는 1만 장 중 1장 정도의 확률이에요.</p></div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="text-sm text-gray-500">복권 가격<input type="number" min="1" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} className={`${input} mt-1 w-full`} /></label>
           <label className="text-sm text-gray-500">당첨 확률 (%)<input type="number" min="0" max="100" step="0.001" value={form.probability} onChange={(e) => setForm({ ...form, probability: e.target.value })} className={`${input} mt-1 w-full`} /></label>
@@ -209,12 +210,12 @@ export default function LotteryTab({ klass }) {
           <label className="text-sm text-gray-500">배부할 지원금 비율 (%)<input type="number" min="0" max="100" value={form.distributionRate} onChange={(e) => setForm({ ...form, distributionRate: e.target.value })} className={`${input} mt-1 w-full`} /></label>
         </div>
         <button className="w-full rounded-2xl bg-indigo-500 py-3 text-lg font-bold text-white shadow hover:bg-indigo-600">설정 저장하기</button>
-        {saved && <p className="text-center text-emerald-600">✅ 저장되었어요!</p>}
+        {saved && <p className="text-center text-emerald-600">저장되었어요!</p>}
       </form>
 
       <section className={card}>
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex-1"><h3 className="text-xl text-emerald-700">🎁 지원금 배부</h3><p className="mt-1 text-sm text-gray-500">순자산이 적은 학생부터 {settings.recipients}명에게 균등하게 나눠 줍니다.</p></div>
+          <div className="flex-1"><h3 className="text-xl">지원금 배부</h3><p className="mt-1 text-sm text-gray-500">순자산이 적은 학생부터 {settings.recipients}명에게 균등하게 나눠 줍니다.</p></div>
           <button onClick={distribute} disabled={busy || !plannedAmount} className="rounded-2xl bg-emerald-500 px-4 py-3 font-bold text-white shadow hover:bg-emerald-600 disabled:opacity-40">{busy ? '배부 중...' : `지원금 배부하기 · ${fmt(plannedAmount)}`}</button>
         </div>
         <div className="mt-4 space-y-2">
@@ -234,7 +235,7 @@ export default function LotteryTab({ klass }) {
         <div className="space-y-2">
           {tickets.map((ticket) => (
             <div key={ticket.id} className="flex items-center gap-3 rounded-2xl bg-gray-50 px-3 py-2 text-sm">
-              <span>{ticket.won ? '🎉' : '🎟️'}</span><span className="flex-1">{ticket.studentName}</span><span>{ticket.won ? `당첨 ${fmt(ticket.prize)}` : '꽝'}</span><span className="text-xs text-gray-400">지원금 +{fmt(ticket.supportAmount || 0)}</span>
+              <span className="flex-1">{ticket.studentName}</span><span>{ticket.won ? `당첨 ${fmt(ticket.prize)}` : '꽝'}</span><span className="text-xs text-gray-400">지원금 +{fmt(ticket.supportAmount || 0)}</span>
             </div>
           ))}
           {!tickets.length && <p className="py-5 text-center text-gray-400">아직 판매된 복권이 없어요.</p>}

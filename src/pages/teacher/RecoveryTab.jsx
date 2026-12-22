@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  collection, doc, getDoc, getDocs, onSnapshot, orderBy, query, updateDoc, where, writeBatch,
+  collection, doc, increment, onSnapshot, orderBy, query, runTransaction, updateDoc, where,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
@@ -75,29 +75,30 @@ export default function RecoveryTab({ klass }) {
     setBusyId(student.id);
     try {
       const studentRef = doc(db, 'classes', klass.id, 'students', student.id);
-      const latest = await getDoc(studentRef);
-      const current = latest.exists() ? latest.data() : student;
-      const loanSnap = await getDocs(query(
-        collection(db, 'classes', klass.id, 'loans'),
-        where('studentId', '==', student.id)
-      ));
-      const batch = writeBatch(db);
-      loanSnap.docs.forEach((loanSnapDoc) => {
-        const loan = loanSnapDoc.data();
-        if (['active', 'overdue'].includes(loan.status)) {
-          batch.update(doc(db, 'classes', klass.id, 'loans', loanSnapDoc.id), { status: 'settled-bankruptcy', settledAt: Date.now() });
-        }
+      await runTransaction(db, async (tx) => {
+        const latest = await tx.get(studentRef);
+        if (!latest.exists()) throw new Error('학생 계정을 찾지 못했어요.');
+        const bankruptcy = latest.data()?.bankruptcy;
+        if (bankruptcy?.status !== 'submitted') throw new Error('이미 처리되었거나 완료 제출 상태가 아니에요.');
+        const loanSnap = await tx.get(query(
+          collection(db, 'classes', klass.id, 'loans'),
+          where('studentId', '==', student.id)
+        ));
+        loanSnap.docs.forEach((loanSnapDoc) => {
+          if (['active', 'overdue'].includes(loanSnapDoc.data().status)) {
+            tx.update(doc(db, 'classes', klass.id, 'loans', loanSnapDoc.id), { status: 'settled-bankruptcy', settledAt: Date.now() });
+          }
+        });
+        tx.update(studentRef, {
+          cash: increment(BANKRUPTCY_GRANT),
+          bankruptcy: {
+            ...bankruptcy,
+            status: 'rehabilitated',
+            reward: BANKRUPTCY_GRANT,
+            rehabilitatedAt: Date.now(),
+          },
+        });
       });
-      batch.update(studentRef, {
-        cash: (Number(current.cash) || 0) + BANKRUPTCY_GRANT,
-        bankruptcy: {
-          ...(current.bankruptcy || student.bankruptcy),
-          status: 'rehabilitated',
-          reward: BANKRUPTCY_GRANT,
-          rehabilitatedAt: Date.now(),
-        },
-      });
-      await batch.commit();
       flash(`${student.name} 학생의 회생을 승인하고 기본금 ${BANKRUPTCY_GRANT}을 지급했어요.`);
     } catch (error) {
       flash(`회생 처리 실패: ${error.message}`);
@@ -110,7 +111,7 @@ export default function RecoveryTab({ klass }) {
     <section className="bg-white rounded-3xl shadow p-6 space-y-4">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex-1">
-          <h3 className="text-xl text-rose-700">🧯 파산·회생 관리</h3>
+          <h3 className="text-xl">파산·회생 관리</h3>
           <p className="text-sm text-gray-500 mt-1">학생의 순자산이 마이너스일 때 신청을 확인하고 봉사 미션과 회생금을 관리합니다.</p>
         </div>
         <span className="rounded-full bg-rose-100 text-rose-700 px-3 py-1 text-sm">처리 대기 {pending.length}명</span>

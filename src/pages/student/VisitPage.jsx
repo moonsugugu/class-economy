@@ -10,10 +10,12 @@ import { ITEM_MAP, normalizeRoom } from '../../lib/items';
 import RoomScene from '../../three/RoomScene.jsx';
 import { isActiveStudent } from '../../lib/studentState';
 import { SPACE_TABS, spaceConfig, spaceGuestbookLabel, isSpaceUnlocked } from '../../lib/spaces';
+import Icon from '../../components/Icon.jsx';
 
 export default function VisitPage() {
   const { klass, student } = useOutletContext();
   const [friends, setFriends] = useState(null);
+  const [friendsError, setFriendsError] = useState(false);
   const [host, setHost] = useState(null);   // 방문 중인 친구
   const [space, setSpace] = useState('room');
   const [book, setBook] = useState([]);
@@ -26,8 +28,9 @@ export default function VisitPage() {
   const rewardedHostIds = Array.isArray(rewardState?.hostIds) ? rewardState.hostIds : [];
 
   // 친구 목록 (한 번만 읽어요)
-  useEffect(() => {
-    (async () => {
+  const loadFriends = async () => {
+    setFriendsError(false);
+    try {
       const snap = await getDocs(collection(db, 'classes', klass.id, 'students'));
       setFriends(
           snap.docs
@@ -35,8 +38,11 @@ export default function VisitPage() {
             .filter(isActiveStudent)
             .sort((a, b) => (b.roomLikes || []).length - (a.roomLikes || []).length)
       );
-    })();
-  }, [klass.id]);
+    } catch {
+      setFriendsError(true);
+    }
+  };
+  useEffect(() => { loadFriends(); }, [klass.id]);
 
   // 방문 중인 친구의 방명록
   useEffect(() => {
@@ -60,9 +66,13 @@ export default function VisitPage() {
 
   const toggleLike = async () => {
     const liked = (host.roomLikes || []).includes(student.id);
-    await updateDoc(doc(db, 'classes', klass.id, 'students', host.id), {
-      roomLikes: liked ? arrayRemove(student.id) : arrayUnion(student.id),
-    });
+    try {
+      await updateDoc(doc(db, 'classes', klass.id, 'students', host.id), {
+        roomLikes: liked ? arrayRemove(student.id) : arrayUnion(student.id),
+      });
+    } catch (error) {
+      flash(`좋아요를 저장하지 못했어요. 다시 눌러 주세요. (${error.message})`);
+    }
   };
 
   const write = async (e) => {
@@ -122,7 +132,7 @@ export default function VisitPage() {
         rewardResult = { reward, count: nextCount };
       });
       setText('');
-      flash(`✍️ 방명록을 남겼어요! +${rewardResult.reward}${klass.currency} (오늘 ${rewardResult.count}/5회)`);
+      flash(`방명록을 남겼어요! +${rewardResult.reward}${klass.currency} (오늘 ${rewardResult.count}/5회)`);
     } catch (error) {
       flash(error.message);
     } finally {
@@ -130,10 +140,14 @@ export default function VisitPage() {
     }
   };
 
-  const remove = (g) => {
+  const remove = async (g) => {
     if (g.fromId !== student.id && host.id !== student.id) return;
     if (!confirm('이 글을 지울까요?')) return;
-    deleteDoc(doc(db, 'classes', klass.id, 'students', host.id, 'guestbook', g.id));
+    try {
+      await deleteDoc(doc(db, 'classes', klass.id, 'students', host.id, 'guestbook', g.id));
+    } catch (error) {
+      window.alert(`글을 지우지 못했어요. 다시 시도해 주세요. (${error.message})`);
+    }
   };
 
   /* ---------- 친구 목록 화면 ---------- */
@@ -141,10 +155,17 @@ export default function VisitPage() {
     return (
       <div className="space-y-4">
         <div>
-          <h2 className="text-2xl text-pink-500">🏠 친구 방 놀러가기</h2>
+          <h2 className="text-2xl">친구 방 놀러가기</h2>
           <p className="text-sm text-gray-400">친구가 꾸민 방·정원·교실·카페를 구경하고 방명록을 남겨 보세요!</p>
         </div>
-        {!friends ? (
+        {friendsError ? (
+          <div className="text-center text-gray-400 py-10">
+            친구 목록을 불러오지 못했어요.
+            <div className="mt-3">
+              <button onClick={loadFriends} className="rounded-xl px-3 py-1.5 bg-white shadow text-sm">다시 불러오기</button>
+            </div>
+          </div>
+        ) : !friends ? (
           <div className="text-center text-gray-400 py-10">친구들을 찾는 중...</div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -157,12 +178,12 @@ export default function VisitPage() {
                 <button
                   key={f.id}
                   onClick={() => { setHost(f); setSpace('room'); }}
-                  className={`bg-white rounded-3xl shadow p-4 text-center hover:scale-[1.03] transition ${me ? 'ring-2 ring-pink-300' : ''}`}
+                  className={`bg-white rounded-3xl shadow p-4 text-center transition ${me ? 'ring-2 ring-indigo-300' : ''}`}
                 >
                   <div className="text-4xl mb-1">{f.avatar?.base || '🙂'}</div>
                   <div className="text-sm">{f.name}{me && ' (나)'}</div>
                   <div className="text-[11px] text-gray-400">아이템 {items}개</div>
-                  <div className="text-[11px] text-rose-400">❤️ {likes}</div>
+                  <div className="text-[11px] text-rose-400"><Icon name="heart" size={12} className="-mt-0.5 fill-current" /> {likes}</div>
                 </button>
               );
             })}
@@ -188,12 +209,12 @@ export default function VisitPage() {
     <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
         <button onClick={() => setHost(null)} className="rounded-xl px-3 py-1.5 bg-white shadow text-sm">← 친구 목록</button>
-        <h2 className="text-xl text-pink-500">{host.avatar?.base || '🙂'} {host.name}의 공간</h2>
+        <h2 className="text-xl">{host.avatar?.base || '🙂'} {host.name}의 공간</h2>
         <button
           onClick={toggleLike}
           className={`ml-auto rounded-xl px-4 py-2 shadow transition ${liked ? 'bg-rose-500 text-white' : 'bg-white text-rose-500'}`}
         >
-          {liked ? '❤️' : '🤍'} {likes}
+          <Icon name="heart" size={14} className={`-mt-0.5 ${liked ? 'fill-current' : ''}`} /> {likes}
         </button>
       </div>
 
@@ -208,9 +229,9 @@ export default function VisitPage() {
               onClick={() => unlocked && setSpace(entry.id)}
               disabled={!unlocked}
               title={!unlocked ? '친구가 아직 구매하지 않은 공간이에요.' : entry.visitLabel}
-              className={`shrink-0 whitespace-nowrap px-2 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-45 sm:px-2.5 ${space === entry.id ? 'bg-pink-500 text-white' : 'text-gray-500'}`}
+              className={`shrink-0 whitespace-nowrap px-2 py-1 text-xs transition disabled:cursor-not-allowed disabled:opacity-45 sm:px-2.5 ${space === entry.id ? 'bg-indigo-700 text-white' : 'text-gray-500'}`}
             >
-              {unlocked ? entry.icon : '🔒'} {entry.visitLabel}
+              {!unlocked && <Icon name="lock" size={13} className="-mt-0.5" />} {entry.visitLabel}
             </button>
           );
         })}
@@ -240,7 +261,7 @@ export default function VisitPage() {
       {/* 방명록 */}
       <div className="bg-white rounded-3xl shadow p-5">
         <div className="mb-3 flex items-center gap-2 flex-wrap">
-          <h3 className="text-xl">✍️ 방명록</h3>
+          <h3 className="text-xl">방명록</h3>
           <span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-600">
             오늘 보상 {todayRewardCount}/5회
           </span>
@@ -251,11 +272,11 @@ export default function VisitPage() {
             onChange={(e) => setText(e.target.value)}
             maxLength={200}
             placeholder={`${host.name}에게 한 마디 남기기...`}
-            className="flex-1 rounded-2xl border-2 border-gray-200 px-4 py-2.5 focus:border-pink-400 outline-none"
+            className="flex-1 rounded-2xl border border-gray-200 px-4 py-2.5 focus:border-indigo-600 outline-none"
           />
           <button
             disabled={writeBusy || host.id === student.id || todayRewardCount >= 5 || rewardedHostIds.includes(host.id)}
-            className="rounded-2xl px-5 bg-pink-500 hover:bg-pink-600 text-white shadow disabled:bg-gray-300"
+            className="rounded-2xl px-5 bg-indigo-700 hover:bg-indigo-800 text-white shadow disabled:bg-gray-300"
           >
             {writeBusy ? '저장 중...' : '남기기'}
           </button>
@@ -265,7 +286,7 @@ export default function VisitPage() {
           {rewardedHostIds.includes(host.id) && ' · 오늘은 이미 이 친구에게 보상을 받았어요.'}
         </p>
         {!book.length ? (
-          <p className="text-gray-400 text-center py-6">첫 방명록을 남겨 보세요! 🎉</p>
+          <p className="text-gray-400 text-center py-6">첫 방명록을 남겨 보세요!</p>
         ) : (
           book.map((g) => (
             <div key={g.id} className="flex items-start gap-2 py-2.5 border-b border-gray-100">
@@ -273,7 +294,7 @@ export default function VisitPage() {
               <div className="flex-1">
                 <div className="text-sm text-gray-500">{g.fromName}</div>
                 <div className="text-gray-700">
-                  {g.spaceLabel && <span className="mr-1 text-xs font-bold text-pink-400">({g.spaceLabel})</span>}
+                  {g.spaceLabel && <span className="mr-1 text-xs font-bold text-indigo-600">({g.spaceLabel})</span>}
                   {g.text}
                 </div>
               </div>

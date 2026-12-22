@@ -39,25 +39,37 @@ export default function ClassPage() {
 
   const apply = async (job) => {
     if (student.jobId) return flash('err', '이미 직업이 있어요! 바꾸려면 선생님께 말씀드리세요.');
-    await updateDoc(doc(db, 'classes', klass.id, 'jobs', job.id), { applicants: arrayUnion(student.id) });
-    flash('ok', `✋ ${job.name}에 지원했어요! 선생님이 확인하면 채용돼요.`);
+    try {
+      await updateDoc(doc(db, 'classes', klass.id, 'jobs', job.id), { applicants: arrayUnion(student.id) });
+    } catch (e) {
+      return flash('err', `지원하지 못했어요. 다시 눌러 주세요. (${e.message})`);
+    }
+    flash('ok', `${job.name}에 지원했어요! 선생님이 확인하면 채용돼요.`);
   };
 
   const cancelApply = async (job) => {
-    await updateDoc(doc(db, 'classes', klass.id, 'jobs', job.id), { applicants: arrayRemove(student.id) });
+    try {
+      await updateDoc(doc(db, 'classes', klass.id, 'jobs', job.id), { applicants: arrayRemove(student.id) });
+    } catch (e) {
+      flash('err', `지원을 취소하지 못했어요. 다시 눌러 주세요. (${e.message})`);
+    }
   };
 
   const vote = async (poll, optId) => {
     if (poll.status !== 'open') return;
-    await updateDoc(doc(db, 'classes', klass.id, 'polls', poll.id), { [`votes.${student.id}`]: optId });
-    flash('ok', '🗳️ 투표했어요! 마음이 바뀌면 다시 눌러도 돼요.');
+    try {
+      await updateDoc(doc(db, 'classes', klass.id, 'polls', poll.id), { [`votes.${student.id}`]: optId });
+    } catch (e) {
+      return flash('err', `투표하지 못했어요. 다시 눌러 주세요. (${e.message})`);
+    }
+    flash('ok', '투표했어요! 마음이 바뀌면 다시 눌러도 돼요.');
   };
 
   const myJob = jobs.find((j) => (j.holders || []).includes(student.id));
 
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl text-emerald-600">🏛️ 우리 학급</h2>
+      <h2 className="text-2xl">우리 학급</h2>
 
       {msg && (
         <div className={`rounded-2xl px-4 py-3 ${msg.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>
@@ -66,20 +78,19 @@ export default function ClassPage() {
       )}
 
       {/* 공동기금 */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg p-6">
-        <span className="absolute -right-4 -top-5 text-8xl opacity-20 select-none">🏛️</span>
+      <div className="relative overflow-hidden rounded-3xl bg-emerald-700 text-white shadow-lg p-6">
         <div className="relative">
           <div className="text-white/80 text-sm">우리가 낸 세금으로 모은 공동기금</div>
           <div className="text-4xl tabular-nums">{fmt(fund)} <span className="text-lg">{klass.currency}</span></div>
           <div className="text-xs text-white/70 mt-1">
-            💸 월급을 받을 때마다 <b>{taxRate}%</b>가 세금으로 모여요 — 우리 반 모두를 위해 쓰여요!
+            월급을 받을 때마다 <b>{taxRate}%</b>가 세금으로 모여요 — 우리 반 모두를 위해 쓰여요!
           </div>
         </div>
       </div>
 
       {/* 내 직업 */}
       <div className="bg-white rounded-3xl shadow p-5">
-        <h3 className="text-xl mb-2">🧑‍🍳 내 직업</h3>
+        <h3 className="text-xl mb-2">내 직업</h3>
         {myJob ? (
           <div className="flex items-center gap-3 bg-teal-50 rounded-2xl p-4">
             <span className="text-4xl">{myJob.emoji}</span>
@@ -94,7 +105,7 @@ export default function ClassPage() {
           </div>
         ) : (
           <p className="text-gray-400 text-sm">
-            아직 직업이 없어요. 아래에서 하고 싶은 일에 지원해 보세요! 직업이 있으면 월급을 더 받아요 💰
+            아직 직업이 없어요. 아래에서 하고 싶은 일에 지원해 보세요! 직업이 있으면 월급을 더 받아요
           </p>
         )}
       </div>
@@ -102,7 +113,7 @@ export default function ClassPage() {
       {/* 직업 목록 */}
       {jobs.length > 0 && (
         <div className="bg-white rounded-3xl shadow p-5">
-          <h3 className="text-xl mb-1">💼 우리 반 일자리</h3>
+          <h3 className="text-xl mb-1">우리 반 일자리</h3>
           <p className="text-xs text-gray-400 mb-3">지원하면 선생님이 확인하고 채용해 주세요.</p>
           <div className="grid sm:grid-cols-2 gap-3">
             {jobs.map((job) => {
@@ -111,7 +122,7 @@ export default function ClassPage() {
               const mine = holders.includes(student.id);
               const full = holders.length >= job.slots;
               return (
-                <div key={job.id} className={`rounded-2xl border-2 p-4 ${mine ? 'border-teal-400 bg-teal-50' : 'border-gray-100'}`}>
+                <div key={job.id} className={`rounded-2xl border p-4 ${mine ? 'border-teal-400 bg-teal-50' : 'border-gray-100'}`}>
                   <div className="flex items-center gap-2 mb-1">
                     <span className="text-3xl">{job.emoji}</span>
                     <div className="flex-1">
@@ -126,7 +137,7 @@ export default function ClassPage() {
                     <div className="text-center text-teal-600 text-sm py-1.5">내 직업이에요 ✓</div>
                   ) : applied ? (
                     <button onClick={() => cancelApply(job)} className="w-full rounded-xl py-1.5 text-sm bg-amber-100 text-amber-700">
-                      ✋ 지원 완료 (누르면 취소)
+                      지원 완료 (누르면 취소)
                     </button>
                   ) : (
                     <button
@@ -157,7 +168,7 @@ export default function ClassPage() {
         return (
           <div key={p.id} className="bg-white rounded-3xl shadow p-5">
             <div className="flex items-center gap-2 mb-3 flex-wrap">
-              <h3 className="text-lg">🗳️ {p.title}</h3>
+              <h3 className="text-lg">{p.title}</h3>
               <span className={`text-xs px-2 py-0.5 rounded-lg ${open ? 'bg-emerald-100 text-emerald-600' : 'bg-gray-100 text-gray-500'}`}>
                 {open ? '투표 중' : '종료'}
               </span>
@@ -174,7 +185,7 @@ export default function ClassPage() {
                     key={o.id}
                     onClick={() => vote(p, o.id)}
                     disabled={!open}
-                    className={`w-full text-left rounded-2xl border-2 p-3 transition ${
+                    className={`w-full text-left rounded-2xl border p-3 transition ${
                       picked ? 'border-indigo-500 bg-indigo-50' : win ? 'border-amber-300 bg-amber-50' : 'border-gray-100'
                     } ${open ? 'hover:border-indigo-300' : ''}`}
                   >
@@ -182,12 +193,12 @@ export default function ClassPage() {
                       <span className="text-xl">{o.emoji}</span>
                       <span className={picked ? 'text-indigo-700' : ''}>{o.text}</span>
                       {picked && <span className="text-indigo-500 text-xs">내 선택 ✓</span>}
-                      {win && <span className="text-amber-600 text-xs">👑 1등</span>}
+                      {win && <span className="text-amber-600 text-xs">1등</span>}
                       <span className="ml-auto tabular-nums text-gray-500">{n}표</span>
                     </div>
                     <div className="h-2.5 bg-gray-100 rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all ${picked ? 'bg-indigo-500' : win ? 'bg-amber-400' : 'bg-gray-300'}`}
+                        className={`h-full rounded-full transition-all ${picked ? 'bg-indigo-500' : win ? 'bg-amber-600' : 'bg-gray-300'}`}
                         style={{ width: `${pct}%` }}
                       />
                     </div>
@@ -201,7 +212,7 @@ export default function ClassPage() {
 
       {/* 기금 사용 내역 */}
       <div className="bg-white rounded-3xl shadow p-5">
-        <h3 className="text-xl mb-1">📜 공동기금은 이렇게 쓰였어요</h3>
+        <h3 className="text-xl mb-1">공동기금은 이렇게 쓰였어요</h3>
         <p className="text-xs text-gray-400 mb-3">우리가 낸 세금이 어디에 쓰이는지 확인해 보세요.</p>
         {!logs.length ? (
           <p className="text-gray-400 text-center py-4">아직 내역이 없어요.</p>

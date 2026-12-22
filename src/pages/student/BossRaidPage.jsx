@@ -14,6 +14,7 @@ import {
 import { isActiveStudent } from '../../lib/studentState';
 import BossRaidVisual from '../../components/BossRaidVisual.jsx';
 import VictoryFireworks from '../../components/VictoryFireworks.jsx';
+import Icon from '../../components/Icon.jsx';
 
 function bossFromClassState(classData = {}, level, dateKey) {
   const generated = bossRaidFor(level, dateKey);
@@ -260,9 +261,9 @@ export default function BossRaidPage() {
       if (result.defeated) {
         setFireworks(true);
         setTimeout(() => setFireworks(false), 3200);
-        flash('ok', `🏆 보스를 물리쳤어요! 내 기여도 ${fmt(result.damage)} · 상금 ${fmt(result.reward)}${klass.currency} · 참여자 ${result.payouts}명`);
+        flash('ok', `보스를 물리쳤어요! 내 기여도 ${fmt(result.damage)} · 상금 ${fmt(result.reward)}${klass.currency} · 참여자 ${result.payouts}명`);
       } else {
-        flash('ok', `⚔️ 확률 없이 ${fmt(result.damage)} 데미지를 입혔어요! 보스 HP ${fmt(result.hp)} 남음`);
+        flash('ok', `확률 없이 ${fmt(result.damage)} 데미지를 입혔어요! 보스 HP ${fmt(result.hp)} 남음`);
       }
     } catch (error) {
       flash('err', error.message);
@@ -276,7 +277,7 @@ export default function BossRaidPage() {
       <VictoryFireworks active={fireworks} />
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h2 className="text-2xl text-violet-600">🛡️ 학급 보스레이드</h2>
+          <h2 className="text-2xl">학급 보스레이드</h2>
           <p className="text-sm text-gray-400">친구들과 하루 한 번 확정 데미지를 모아 오늘의 보스를 쓰러뜨려요.</p>
         </div>
         <Link to="/student/hero/duel" className="ml-auto rounded-2xl bg-rose-100 px-4 py-2 text-sm text-rose-600">친구 대결 →</Link>
@@ -286,7 +287,7 @@ export default function BossRaidPage() {
 
       <section className="boss-raid-panel rounded-[2rem] p-4 shadow-xl sm:p-6">
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <span className="boss-raid-kicker">CLASS RAID · {today}</span>
+          <span className="boss-raid-kicker">학급 보스레이드 · {today}</span>
           {completed && <span className="boss-raid-status boss-raid-status-done">100단계 완주</span>}
           {defeated && <span className="boss-raid-status boss-raid-status-done">오늘 토벌 완료</span>}
           {!raidFinished && <span className="boss-raid-status">확률 없음 · 확정 데미지</span>}
@@ -296,13 +297,13 @@ export default function BossRaidPage() {
             <BossRaidVisual boss={currentBoss} size={230} defeated={raidFinished} />
           </div>
           <div className="min-w-0 text-white">
-            <div className="text-xs font-bold tracking-[0.24em] text-cyan-200">BOSS LEVEL {currentBoss.level} / 100</div>
-            <h3 className="mt-1 text-3xl font-black tracking-tight">{currentBoss.name}</h3>
+            <div className="text-sm text-white/70">보스 {currentBoss.level} / 100단계</div>
+            <h3 className="mt-1 text-3xl font-bold tracking-tight">{currentBoss.name}</h3>
             <p className="mt-1 text-sm text-indigo-100">{raidFinished ? '친구들의 협동으로 보스레이드 목표를 달성했어요.' : '참여한 학생의 장착 용사 전투력이 그대로 데미지가 됩니다.'}</p>
             <div className="mt-5 flex items-end justify-between gap-3">
               <div>
                 <div className="text-xs text-indigo-200">남은 HP</div>
-                <div className="text-3xl font-black tabular-nums">{fmt(remainingHp)} <span className="text-base text-indigo-200">/ {fmt(currentBoss.maxHp)}</span></div>
+                <div className="text-3xl font-bold tabular-nums">{fmt(remainingHp)} <span className="text-base text-indigo-200">/ {fmt(currentBoss.maxHp)}</span></div>
               </div>
               <div className="text-right">
                 <div className="text-xs text-indigo-200">보상 풀</div>
@@ -320,19 +321,19 @@ export default function BossRaidPage() {
             {hero.character ? (
               <>
                 <div className="text-xs text-indigo-200">{heroDisplayName(hero)}</div>
-                <div className="mt-1 text-4xl font-black tabular-nums text-white">{fmt(fixedDamage)}</div>
+                <div className="mt-1 text-4xl font-bold tabular-nums text-white">{fmt(fixedDamage)}</div>
                 <div className="text-xs text-indigo-200">이번 공격 확정 데미지</div>
                 <button
                   onClick={attack}
                   disabled={busy || initializing || raidFinished || myContribution?.attacked || !raid}
-                  className="mt-4 w-full rounded-2xl bg-gradient-to-r from-cyan-400 to-violet-500 px-4 py-3 font-black text-white shadow-lg transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:bg-slate-500 disabled:bg-none disabled:opacity-55"
+                  className="mt-4 w-full rounded-2xl bg-cyan-700 px-4 py-3 font-bold text-white shadow-lg transition disabled:cursor-not-allowed disabled:bg-slate-500 disabled:bg-none disabled:opacity-55"
                 >
-                  {busy ? '공격 처리 중...' : myContribution?.attacked ? '오늘 참여 완료 ✓' : completed ? '100단계 완주' : defeated ? '오늘 토벌 완료' : initializing ? '보스 소환 중...' : '⚔️ 보스 공격'}
+                  {busy ? '공격 처리 중...' : myContribution?.attacked ? '오늘 참여 완료 ✓' : completed ? '100단계 완주' : defeated ? '오늘 토벌 완료' : initializing ? '보스 소환 중...' : '보스 공격'}
                 </button>
               </>
             ) : (
               <>
-                <div className="text-3xl">⚔️</div>
+                <Icon name="sword" size={30} className="mx-auto" />
                 <div className="mt-2 font-bold text-white">용사가 필요해요</div>
                 <Link to="/student/hero/shop" className="mt-3 inline-block text-xs text-cyan-200 underline">용사 상점으로 가기</Link>
               </>
@@ -344,7 +345,7 @@ export default function BossRaidPage() {
 
       <section className="rounded-3xl bg-white p-5 shadow">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h3 className="text-xl text-gray-700">📊 오늘의 기여도</h3>
+          <h3 className="text-xl text-gray-700">오늘의 기여도</h3>
           <span className="text-xs text-gray-400">보스 처치 시 데미지 비율로 상금을 나눠요.</span>
           {raidFinished && <span className="ml-auto rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-600">총 {fmt(rewardPool)}{klass.currency} 배부 완료</span>}
         </div>
@@ -362,10 +363,10 @@ export default function BossRaidPage() {
                   <div className="text-xl">{participant.avatar || '🙂'}</div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-bold text-gray-700">{participant.studentName || '학생'} {participant.studentId === student.id && <span className="text-xs text-violet-500">(나)</span>}</div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-gray-100"><div className="h-full rounded-full bg-gradient-to-r from-violet-400 to-cyan-400" style={{ width: `${Math.max(2, ratio)}%` }} /></div>
+                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-gray-100"><div className="h-full rounded-full bg-violet-500" style={{ width: `${Math.max(2, ratio)}%` }} /></div>
                   </div>
                   <div className="w-24 text-right">
-                    <div className="font-black tabular-nums text-violet-600">{fmt(participant.damage)}</div>
+                    <div className="font-bold tabular-nums text-violet-600">{fmt(participant.damage)}</div>
                     <div className="text-[10px] text-gray-400">{ratio.toFixed(1)}%</div>
                   </div>
                   <div className="w-20 text-right font-bold text-amber-600">{raidFinished ? `+${fmt(participant.reward || 0)}` : '대기 중'}</div>
@@ -378,7 +379,7 @@ export default function BossRaidPage() {
 
       <div className="rounded-2xl bg-indigo-50 px-4 py-3 text-xs leading-relaxed text-indigo-700">
         {currentBoss.level >= 100 && raidFinished
-          ? '🏆 100단계 최종 보스를 정복했어요! 학급 보스레이드가 완주되었습니다.'
+          ? '100단계 최종 보스를 정복했어요! 학급 보스레이드가 완주되었습니다.'
           : defeated
             ? `내일은 ${nextLevel}단계의 새로운 보스가 순서대로 등장해요.`
             : `오늘 보스를 잡지 못하면 내일도 같은 ${currentBoss.level}단계 보스가 남은 HP 그대로 이어져요.`}

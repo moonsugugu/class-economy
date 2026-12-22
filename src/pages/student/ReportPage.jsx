@@ -5,21 +5,24 @@ import {
   addDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
+import Icon from '../../components/Icon.jsx';
 
 const KINDS = [
-  ['bug', '🐞 버그(오류)', 'bg-rose-100 text-rose-600'],
-  ['idea', '💡 이런 게 있으면 좋겠어요', 'bg-amber-100 text-amber-700'],
-  ['ask', '❓ 궁금해요', 'bg-sky-100 text-sky-600'],
+  ['bug', '버그(오류)', 'bg-rose-100 text-rose-600'],
+  ['idea', '이런 게 있으면 좋겠어요', 'bg-amber-100 text-amber-700'],
+  ['ask', '궁금해요', 'bg-sky-100 text-sky-600'],
 ];
 const STATUS = {
   open: ['접수됨', 'bg-gray-100 text-gray-500'],
-  doing: ['확인 중 👀', 'bg-amber-100 text-amber-700'],
-  done: ['해결됐어요 ✅', 'bg-emerald-100 text-emerald-700'],
+  doing: ['확인 중', 'bg-amber-100 text-amber-700'],
+  done: ['해결됐어요', 'bg-emerald-100 text-emerald-700'],
 };
 
 export default function ReportPage() {
   const { klass, student } = useOutletContext();
   const [rows, setRows] = useState(null);
+  const [rowsError, setRowsError] = useState(false);
+  const [reload, setReload] = useState(0);
   const [kind, setKind] = useState('bug');
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,8 +30,12 @@ export default function ReportPage() {
 
   useEffect(() => {
     const q = query(collection(db, 'classes', klass.id, 'reports'), orderBy('at', 'desc'), qlimit(50));
-    return onSnapshot(q, (snap) => setRows(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
-  }, [klass.id]);
+    setRowsError(false);
+    return onSnapshot(q, (snap) => {
+      setRows(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      setRowsError(false);
+    }, () => setRowsError(true));
+  }, [klass.id, reload]);
 
   const send = async (e) => {
     e.preventDefault();
@@ -49,30 +56,40 @@ export default function ReportPage() {
         createdAt: serverTimestamp(),
       });
       setText('');
-      setMsg('🙏 고마워요! 선생님께 전달됐어요.');
+      setMsg('고마워요! 선생님께 전달됐어요.');
       setTimeout(() => setMsg(''), 3000);
+    } catch (error) {
+      setMsg(`보내지 못했어요. 쓴 글은 그대로 있으니 다시 보내 주세요. (${error.message})`);
     } finally {
       setBusy(false);
     }
   };
 
-  const toggleLike = (r) => {
+  const toggleLike = async (r) => {
     const liked = (r.likes || []).includes(student.id);
-    updateDoc(doc(db, 'classes', klass.id, 'reports', r.id), {
-      likes: liked ? arrayRemove(student.id) : arrayUnion(student.id),
-    });
+    try {
+      await updateDoc(doc(db, 'classes', klass.id, 'reports', r.id), {
+        likes: liked ? arrayRemove(student.id) : arrayUnion(student.id),
+      });
+    } catch (error) {
+      window.alert(`저장하지 못했어요. 다시 눌러 주세요. (${error.message})`);
+    }
   };
 
-  const remove = (r) => {
+  const remove = async (r) => {
     if (r.studentId !== student.id) return;
     if (!confirm('내가 쓴 글을 지울까요?')) return;
-    deleteDoc(doc(db, 'classes', klass.id, 'reports', r.id));
+    try {
+      await deleteDoc(doc(db, 'classes', klass.id, 'reports', r.id));
+    } catch (error) {
+      window.alert(`글을 지우지 못했어요. 다시 시도해 주세요. (${error.message})`);
+    }
   };
 
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-2xl text-rose-500">🐞 버그 신고 · 건의함</h2>
+        <h2 className="text-2xl">버그 신고 · 건의함</h2>
         <p className="text-sm text-gray-400">앱을 쓰다가 이상한 점이나 좋은 생각이 떠오르면 알려 주세요!</p>
       </div>
 
@@ -97,12 +114,12 @@ export default function ReportPage() {
           placeholder={kind === 'bug'
             ? '어떤 화면에서, 무엇을 눌렀을 때, 어떻게 이상했는지 적어 주세요!'
             : '어떤 기능이 있으면 더 재미있을까요?'}
-          className="w-full rounded-2xl border-2 border-gray-200 px-4 py-3 focus:border-rose-400 outline-none resize-none"
+          className="w-full rounded-2xl border border-gray-200 px-4 py-3 focus:border-rose-400 outline-none resize-none"
         />
         <div className="flex items-center gap-3">
           <span className="text-xs text-gray-300">{text.length}/500</span>
-          <button disabled={busy} className="ml-auto rounded-xl px-5 py-2 bg-rose-500 hover:bg-rose-600 disabled:opacity-50 text-white shadow">
-            {busy ? '보내는 중...' : '📮 보내기'}
+          <button disabled={busy} className="ml-auto rounded-xl px-5 py-2 bg-indigo-700 hover:bg-indigo-800 disabled:opacity-50 text-white">
+            {busy ? '보내는 중...' : '보내기'}
           </button>
         </div>
         {msg && <p className="text-sm text-emerald-600">{msg}</p>}
@@ -110,11 +127,16 @@ export default function ReportPage() {
 
       {/* 목록 */}
       <div className="space-y-2">
-        {!rows ? (
+        {!rows && rowsError ? (
+          <div className="text-center text-gray-400 py-8">
+            글을 불러오지 못했어요.{' '}
+            <button type="button" onClick={() => setReload((n) => n + 1)} className="underline">다시 불러오기</button>
+          </div>
+        ) : !rows ? (
           <div className="text-center text-gray-400 py-8">불러오는 중...</div>
         ) : !rows.length ? (
           <div className="bg-white rounded-3xl shadow p-8 text-center text-gray-400">
-            아직 올라온 글이 없어요. 첫 번째로 알려 주세요! 🐞
+            아직 올라온 글이 없어요. 첫 번째로 알려 주세요!
           </div>
         ) : (
           rows.map((r) => {
@@ -135,7 +157,7 @@ export default function ReportPage() {
                 <p className="text-gray-700 whitespace-pre-wrap leading-relaxed">{r.text}</p>
                 {r.reply && (
                   <div className="mt-2 bg-indigo-50 rounded-xl px-3 py-2 text-sm text-indigo-700">
-                    👩‍🏫 선생님: {r.reply}
+                    선생님: {r.reply}
                   </div>
                 )}
                 <div className="flex items-center gap-2 mt-2">
@@ -143,7 +165,7 @@ export default function ReportPage() {
                     onClick={() => toggleLike(r)}
                     className={`text-sm rounded-lg px-3 py-1 transition ${liked ? 'bg-rose-100 text-rose-500' : 'bg-gray-100 text-gray-400'}`}
                   >
-                    {liked ? '❤️' : '🤍'} {(r.likes || []).length}
+                    <Icon name="heart" size={14} className={`-mt-0.5 ${liked ? 'fill-current' : ''}`} /> {(r.likes || []).length}
                   </button>
                   <span className="text-xs text-gray-300">나도 겪었어요!</span>
                   {r.studentId === student.id && (

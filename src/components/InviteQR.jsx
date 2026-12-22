@@ -52,10 +52,10 @@ export default function InviteQR({ klass, onClose }) {
           ×
         </button>
 
-        <h2 className="text-2xl text-indigo-600 mb-1">📱 학생 초대 QR</h2>
+        <h2 className="text-2xl mb-1">학생 초대 QR</h2>
         <p className="text-gray-400 text-sm mb-5">{klass.name}</p>
 
-        <div ref={boxRef} className="inline-block bg-white p-4 rounded-2xl border-4 border-indigo-100">
+        <div ref={boxRef} className="inline-block bg-white p-4 rounded-2xl border-2 border-indigo-100">
           <QRCodeCanvas value={joinUrl} size={220} level="M" marginSize={2} />
         </div>
 
@@ -73,13 +73,13 @@ export default function InviteQR({ klass, onClose }) {
             onClick={() => copy(joinUrl, '링크')}
             className="flex-1 rounded-2xl py-3 bg-indigo-500 hover:bg-indigo-600 text-white shadow transition"
           >
-            🔗 링크 복사
+            링크 복사
           </button>
           <button
             onClick={saveImage}
             className="flex-1 rounded-2xl py-3 bg-emerald-500 hover:bg-emerald-600 text-white shadow transition"
           >
-            💾 QR 저장
+            QR 저장
           </button>
         </div>
 

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useOutletContext, Link } from 'react-router-dom';
 import {
   collection, doc, query, where, orderBy, limit as qlimit,
-  onSnapshot, getDocs, addDoc, runTransaction, increment, serverTimestamp,
+  onSnapshot, getDoc, getDocs, runTransaction, increment, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { fmt, periodKeys, rankAssets } from '../../lib/util';
+import { fmt, parseAmount, periodKeys, rankAssets } from '../../lib/util';
 import {
   changePct, MARKET_PATH, MARKET_LABEL, DEFAULT_FX, DEFAULT_KRW_PER_UNIT,
   pendingSchedule, SCHEDULE_LABEL, stockCur, WALLET_FIELD,
@@ -22,6 +22,11 @@ const stockTaxToClassUnits = (amount, cur, fx, kpu) => {
   return Math.floor(value);
 };
 
+// 우리가 만든 안내(한글)는 그대로, 통신 오류 같은 영어 메시지는 쉬운 말로 바꿔요.
+const errorText = (e) => (/[가-힣]/.test(e?.message || '')
+  ? e.message
+  : '연결이 불안정해요. 내 주식과 지갑을 확인한 뒤 다시 눌러 주세요.');
+
 /* 미니 차트 */
 function Spark({ data, up }) {
   if (!data || data.length < 2) return <div className="w-16" />;
@@ -36,14 +41,19 @@ function Spark({ data, up }) {
 
 export default function StocksPage() {
   const { klass, student } = useOutletContext();
-  const [market, setMarket] = useState(null);
+  const [market, setMarket] = useState(undefined); // undefined = 불러오는 중, null = 시장이 아직 없음
   const [tab, setTab] = useState('market');   // market | rank | log
-  const [sel, setSel] = useState(null);
+  const [selId, setSelId] = useState(null); // 종목 코드만 기억하고 가격은 늘 지금 시세로 보여줘요
   const [qty, setQty] = useState(1);
   const [msg, setMsg] = useState(null);
   const [filter, setFilter] = useState('ALL');
+  const [busy, setBusy] = useState(null); // buy | sell
+  const busyRef = useRef(false);
 
-  const stocks = mergeSeedStocks(market?.stocks || []).map((s) => ({ id: s.symbol, ...s }));
+  const stocks = market
+    ? mergeSeedStocks(market.stocks || []).map((s) => ({ id: s.symbol, ...s }))
+    : [];
+  const sel = stocks.find((s) => s.id === selId) || null;
   const fx = market?.fx || DEFAULT_FX;
 
   // 시장 전체가 문서 1개 — 읽기 비용이 예전의 1/20이에요
@@ -55,7 +65,7 @@ export default function StocksPage() {
 
   // 학생 화면에 들어와도 예전 문서의 누락 종목·??? 이름을 안전하게 복구해요.
   useEffect(() => {
-    if (!market?.stocks) return;
+    if (!market?.stocks || stockListsEqual(market.stocks, stocks)) return;
     repairMarketStocks(klass.id).catch(() => { /* 표시에는 이미 복구값을 사용합니다. */ });
   }, [market?.stocks, klass.id]);
 
@@ -90,22 +100,27 @@ export default function StocksPage() {
   const classPriceLabel = (s) => `(약 ${fmt(Math.max(0, Math.round(inUnits(s.price, s))))}${klass.currency})`;
 
   const trade = async (side) => {
-    const n = Math.floor(Number(qty));
-    if (!sel || n < 1) return;
+    if (!sel || busyRef.current) return;
+    const n = parseAmount(Math.floor(Number(qty)));
+    if (!n) return flash('err', '몇 주인지 1 이상으로 입력해 주세요.');
     const marketRef = doc(db, ...MARKET_PATH(klass.id));
     const studentRef = doc(db, 'classes', klass.id, 'students', student.id);
     const classRef = doc(db, 'classes', klass.id);
     const ledgerRef = doc(db, 'classes', klass.id, 'taxLedger', TAX_LEDGER_ID);
-    let logged = null;
+    const tradeRef = doc(collection(db, 'classes', klass.id, 'trades'));
+    busyRef.current = true;
+    setBusy(side);
     try {
-      await runTransaction(db, async (tx) => {
+      const logged = await runTransaction(db, async (tx) => {
         const mkt = (await tx.get(marketRef)).data();
+        if (!mkt) throw new Error('아직 주식 시장이 열리지 않았어요.');
         const s = (await tx.get(studentRef)).data();
-        const settings = { ...klass, ...((await tx.get(classRef)).data() || {}) };
-        const liveStocks = mergeSeedStocks(mkt?.stocks || []);
+        // 설정만 읽으므로 트랜잭션 밖 읽기 — 학급 문서가 바뀔 때마다 다시 돌지 않게 해요
+        const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
+        const liveStocks = mergeSeedStocks(mkt.stocks || []);
         const st = liveStocks.find((x) => x.symbol === sel.id);
         if (!st) throw new Error('지금은 거래할 수 없는 종목이에요.');
-        if (!stockListsEqual(mkt?.stocks || [], liveStocks)) {
+        if (!stockListsEqual(mkt.stocks || [], liveStocks)) {
           tx.update(marketRef, { stocks: liveStocks, updatedAt: Date.now() });
         }
         const price = st.price;
@@ -121,11 +136,12 @@ export default function StocksPage() {
         const taxNative = tradeTax.tax;
         const taxFund = stockTaxToClassUnits(taxNative, cur, currentFx, currentKpu);
         const need = {
-          KRW: '원이 부족해요! 은행 환전소에서 원(₩)으로 바꿔 오세요 💱',
-          USD: '달러가 부족해요! 은행 환전소에서 달러($)로 바꿔 오세요 💱',
+          KRW: '원이 부족해요! 은행 환전소에서 원(₩)으로 바꿔 오세요',
+          USD: '달러가 부족해요! 은행 환전소에서 달러($)로 바꿔 오세요',
           UNIT: `${klass.currency}가 부족해요!`,
         }[cur];
 
+        let entry;
         if (side === 'buy') {
           const cost = baseAmount;
           const debit = cost;
@@ -139,7 +155,7 @@ export default function StocksPage() {
               cur,
             },
           });
-          logged = { price, total: cost, cur, tax: 0, taxFund: 0, net: -debit, profit: null, grossProfit: 0 };
+          entry = { price, total: cost, cur, tax: 0, taxFund: 0, net: -debit, profit: null, grossProfit: 0 };
         } else {
           if (h.qty < n) throw new Error('보유 수량이 부족해요!');
           const nq = h.qty - n;
@@ -149,7 +165,7 @@ export default function StocksPage() {
             [field]: Math.round((wallet + netGain) * 100) / 100,
             [`holdings.${sel.id}`]: nq === 0 ? { qty: 0, avg: 0, cur } : { qty: nq, avg: h.avg, cur },
           });
-          logged = {
+          entry = {
             price, total: gain, cur, tax: taxNative, taxFund, net: netGain,
             grossProfit: Math.round(tradeTax.grossProfit * 100) / 100,
             profit: Math.round((tradeTax.grossProfit - taxNative) * 100) / 100,
@@ -162,35 +178,38 @@ export default function StocksPage() {
             updatedAt: Date.now(),
           }, { merge: true });
         }
-      });
-
-      // 📒 매매일지 기록 (데이터가 차곡차곡 쌓여요)
-      await addDoc(collection(db, 'classes', klass.id, 'trades'), {
-        studentId: student.id,
-        studentName: student.name,
-        symbol: sel.id,
-        name: sel.name,
-        market: sel.market,
-        side,
-        qty: n,
-        price: logged.price,
-        total: logged.total,
-        tax: logged.tax,
-        taxFund: logged.taxFund,
-        net: logged.net,
-        cur: logged.cur,
-        grossProfit: logged.grossProfit,
-        profit: logged.profit,
-        at: Date.now(),
-        createdAt: serverTimestamp(),
+        // 매매일지도 결제와 함께 저장해요 (데이터가 차곡차곡 쌓여요)
+        tx.set(tradeRef, {
+          studentId: student.id,
+          studentName: student.name,
+          symbol: sel.id,
+          name: sel.name,
+          market: sel.market,
+          side,
+          qty: n,
+          price: entry.price,
+          total: entry.total,
+          tax: entry.tax,
+          taxFund: entry.taxFund,
+          net: entry.net,
+          cur: entry.cur,
+          grossProfit: entry.grossProfit,
+          profit: entry.profit,
+          at: Date.now(),
+          createdAt: serverTimestamp(),
+        });
+        return entry;
       });
 
       flash('ok', side === 'buy'
-        ? `📈 ${sel.name} ${n}주 매수 완료! 매수 세금은 없어요.`
-        : `📉 ${sel.name} ${n}주 매도 완료! 이익 ${fmt(logged.grossProfit)} 중 세금 ${fmt(logged.tax)}${logged.cur}를 누적했어요.`);
-      setSel(null); setQty(1);
+        ? `${sel.name} ${n}주 매수 완료! 매수 세금은 없어요.`
+        : `${sel.name} ${n}주 매도 완료! 이익 ${fmt(logged.grossProfit)} 중 세금 ${fmt(logged.tax)}${logged.cur}를 누적했어요.`);
+      setSelId(null); setQty(1);
     } catch (e) {
-      flash('err', e.message);
+      flash('err', errorText(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(null);
     }
   };
 
@@ -209,11 +228,11 @@ export default function StocksPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2 flex-wrap">
-        <h2 className="text-2xl text-blue-600">📈 주식 투자</h2>
+        <h2 className="text-2xl">주식 투자</h2>
         <span className="text-xs bg-white rounded-xl px-3 py-1 text-gray-500 shadow-sm">
-          💱 1$ = {fmt(fx)} {klass.currency}
+          1$ = {fmt(fx)} {klass.currency}
         </span>
-        <span className="text-xs text-gray-400 hidden sm:inline">⏰ {SCHEDULE_LABEL} 자동 변동</span>
+        <span className="text-xs text-gray-400 hidden sm:inline">{SCHEDULE_LABEL} 자동 변동</span>
       </div>
 
       {msg && (
@@ -224,7 +243,7 @@ export default function StocksPage() {
 
       {/* 탭 */}
       <div className="flex gap-2">
-        {[['market', '📊 시장'], ['rank', '🏆 랭킹'], ['log', '📒 매매일지']].map(([id, label]) => (
+        {[['market', '시장'], ['rank', '랭킹'], ['log', '매매일지']].map(([id, label]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
@@ -243,17 +262,17 @@ export default function StocksPage() {
           {/* 내 지갑 */}
           <div className="bg-white rounded-3xl shadow p-4 flex flex-wrap gap-4 items-center">
             <span className="text-sm text-gray-400">내 지갑</span>
-            <span className="text-amber-600">💵 {fmt(student.cash)} {klass.currency}</span>
-            <span className="text-blue-600">🇰🇷 {fmt(student.krw || 0)}원</span>
-            <span className="text-emerald-600">🇺🇸 ${fmt(student.usd || 0)}</span>
-            <Link to="/student/bank" className="ml-auto text-sm text-blue-500 underline">💱 환전소 가기 →</Link>
+            <span>{fmt(student.cash)} {klass.currency}</span>
+            <span>{fmt(student.krw || 0)}원</span>
+            <span>${fmt(student.usd || 0)}</span>
+            <Link to="/student/bank" className="ml-auto text-sm text-blue-500 underline">환전소 가기 →</Link>
           </div>
 
           {/* 내 보유 주식 */}
           {holdings.length > 0 && (
             <div className="bg-white rounded-3xl shadow p-5">
               <div className="flex justify-between items-center mb-2 flex-wrap gap-2">
-                <h3 className="text-lg">💼 내 주식</h3>
+                <h3 className="text-lg">내 주식</h3>
                 <div className="text-blue-600 tabular-nums text-sm">
                   평가액 {fmt(Math.round(totalValue))} {klass.currency}
                 </div>
@@ -263,10 +282,10 @@ export default function StocksPage() {
                 return (
                   <button
                     key={h.sym}
-                    onClick={() => { setSel(h.stock); setQty(1); }}
+                    onClick={() => { setSelId(h.stock.id); setQty(1); }}
                     className="w-full flex items-center gap-2 py-2 border-b border-gray-100 text-left hover:bg-blue-50/50 rounded-lg px-1"
                   >
-                    <span>{MARKET_LABEL[h.stock.market] || '🏫'}</span>
+                    <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[h.stock.market] || '우리 반'}</span>
                     <span className="flex-1">{h.stock.name} <span className="text-gray-400 text-sm">{h.qty}주</span></span>
                     <span className="tabular-nums text-sm">
                       {curMark(h.stock)}{fmt(Math.round(h.stock.price * h.qty * 100) / 100)}{curSuffix(h.stock)}
@@ -283,7 +302,7 @@ export default function StocksPage() {
           {/* 시장 */}
           <div className="bg-white rounded-3xl shadow p-5">
             <div className="flex gap-2 mb-3 flex-wrap">
-              {[['ALL', '전체'], ['KR', '🇰🇷 한국'], ['US', '🇺🇸 미국($)'], ['CUSTOM', '🏫 우리반']].map(([id, label]) => (
+              {[['ALL', '전체'], ['KR', '한국'], ['US', '미국($)'], ['CUSTOM', '우리반']].map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => setFilter(id)}
@@ -298,10 +317,10 @@ export default function StocksPage() {
               return (
                 <button
                   key={s.id}
-                  onClick={() => { setSel(s); setQty(1); }}
+                  onClick={() => { setSelId(s.id); setQty(1); }}
                   className="w-full flex items-center gap-2 py-2 border-b border-gray-100 text-left hover:bg-blue-50/50 rounded-lg px-1"
                 >
-                  <span>{MARKET_LABEL[s.market] || '🏫'}</span>
+                  <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[s.market] || '우리 반'}</span>
                   <span className="flex-1">{s.name}</span>
                   <Spark data={s.history} up={pct >= 0} />
                   <span className="w-40 text-right tabular-nums text-sm whitespace-nowrap">
@@ -314,7 +333,7 @@ export default function StocksPage() {
               );
             })}
             {!stocks.length && (
-              <div className="text-center text-gray-400 py-8">아직 주식 시장이 열리지 않았어요. 선생님이 곧 열어 주실 거예요!</div>
+              <div className="text-center text-gray-400 py-8">{market === undefined ? '시세를 불러오는 중...' : '아직 주식 시장이 열리지 않았어요. 선생님이 곧 열어 주실 거예요!'}</div>
             )}
           </div>
         </>
@@ -322,9 +341,9 @@ export default function StocksPage() {
 
       {/* 매매 모달 */}
       {sel && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setSel(null)}>
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setSelId(null)}>
           <div className="bg-white rounded-3xl p-6 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-xl mb-1">{MARKET_LABEL[sel.market] || '🏫'} {sel.name}</h3>
+            <h3 className="text-xl mb-1 flex items-center gap-2">{sel.name} <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[sel.market] || '우리 반'}</span></h3>
             <div className="text-3xl text-blue-600 tabular-nums mb-1">
               {priceLabel(sel)} <span className="text-sm font-normal text-gray-400">{classPriceLabel(sel)}</span>
             </div>
@@ -339,9 +358,9 @@ export default function StocksPage() {
             {stockCur(sel) !== 'UNIT' && (
               <div className="bg-emerald-50 text-emerald-700 text-xs rounded-xl px-3 py-2 mb-3">
                 {stockCur(sel) === 'USD'
-                  ? <>🇺🇸 미국 주식은 <b>달러($)</b>로 사고팔아요.</>
-                  : <>🇰🇷 한국 주식은 <b>원(₩)</b>으로 사고팔아요.</>}
-                {' '}없으면 은행 <b>환전소</b>에서 바꿔 오세요! 💱
+                  ? <>미국 주식은 <b>달러($)</b>로 사고팔아요.</>
+                  : <>한국 주식은 <b>원(₩)</b>으로 사고팔아요.</>}
+                {' '}없으면 은행 <b>환전소</b>에서 바꿔 오세요!
               </div>
             )}
             <div className="flex items-center gap-2 mb-2">
@@ -349,7 +368,7 @@ export default function StocksPage() {
               <input
                 type="number" min="1" value={qty}
                 onChange={(e) => setQty(e.target.value)}
-                className="flex-1 text-center rounded-xl border-2 border-gray-200 py-2 text-xl outline-none"
+                className="flex-1 text-center rounded-xl border border-gray-200 py-2 text-xl outline-none"
               />
               <button onClick={() => setQty(Number(qty) + 1)} className="w-10 h-10 rounded-xl bg-gray-100 text-xl">+</button>
             </div>
@@ -361,9 +380,12 @@ export default function StocksPage() {
             <div className="mb-4 rounded-xl bg-emerald-50 px-3 py-2 text-center text-xs text-emerald-700">
               매수 세금 0 · 매도 이익 세금 {fmt(previewSellTax.tax)} (예상 이익 {fmt(previewSellTax.grossProfit)}) {curSuffix(sel) || stockCur(sel)}
             </div>
+            {msg?.type === 'err' && (
+              <div className="rounded-2xl px-4 py-3 mb-3 bg-rose-50 text-rose-600">{msg.text}</div>
+            )}
             <div className="flex gap-2">
-              <button onClick={() => trade('buy')} className="flex-1 rounded-2xl py-3 bg-red-500 hover:bg-red-600 text-white text-lg">매수</button>
-              <button onClick={() => trade('sell')} className="flex-1 rounded-2xl py-3 bg-blue-500 hover:bg-blue-600 text-white text-lg">매도</button>
+              <button disabled={!!busy} onClick={() => trade('buy')} className="flex-1 rounded-2xl py-3 bg-red-500 hover:bg-red-600 text-white text-lg">{busy === 'buy' ? '처리 중...' : '매수'}</button>
+              <button disabled={!!busy} onClick={() => trade('sell')} className="flex-1 rounded-2xl py-3 bg-blue-500 hover:bg-blue-600 text-white text-lg">{busy === 'sell' ? '처리 중...' : '매도'}</button>
             </div>
           </div>
         </div>
@@ -372,7 +394,7 @@ export default function StocksPage() {
   );
 }
 
-/* ---------- 🏆 우리 반 랭킹 (오늘 / 이번 주 / 이번 달) ---------- */
+/* ---------- 우리 반 랭킹 (오늘 / 이번 주 / 이번 달) ---------- */
 function RankBoard({ klass, student, stocks, fx, kpu }) {
   const [rows, setRows] = useState(null);
   const [period, setPeriod] = useState('d');
@@ -397,7 +419,6 @@ function RankBoard({ klass, student, stocks, fx, kpu }) {
     })
     .sort((a, b) => b.gain - a.gain);
 
-  const medal = ['🥇', '🥈', '🥉'];
   const label = { d: '오늘', w: '이번 주', m: '이번 달' };
 
   return (
@@ -407,7 +428,7 @@ function RankBoard({ klass, student, stocks, fx, kpu }) {
           <button
             key={id}
             onClick={() => setPeriod(id)}
-            className={`px-4 py-1.5 rounded-xl text-sm ${period === id ? 'bg-amber-400 text-white' : 'bg-gray-100 text-gray-500'}`}
+            className={`px-4 py-1.5 rounded-xl text-sm ${period === id ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-500'}`}
           >
             {t}
           </button>
@@ -421,7 +442,7 @@ function RankBoard({ klass, student, stocks, fx, kpu }) {
             key={r.id}
             className={`flex items-center gap-2 py-2 border-b border-gray-100 rounded-lg px-2 ${me ? 'bg-amber-50' : ''}`}
           >
-            <span className="w-8 text-center">{medal[i] || <span className="text-gray-400 text-sm">{i + 1}</span>}</span>
+            <span className={`w-8 text-center text-sm ${i < 3 ? 'font-bold text-amber-700' : 'text-gray-400'}`}>{i + 1}</span>
             <span className="text-xl">{r.avatar?.base || '🙂'}</span>
             <span className={`flex-1 ${me ? 'text-amber-700' : ''}`}>{r.name}{me && ' (나)'}</span>
             <span className="text-sm text-gray-400 tabular-nums hidden sm:inline">{fmt(r.now)}</span>
@@ -439,7 +460,7 @@ function RankBoard({ klass, student, stocks, fx, kpu }) {
   );
 }
 
-/* ---------- 📒 매매일지 ---------- */
+/* ---------- 매매일지 ---------- */
 function TradeLog({ klass, student, stocks }) {
   const [rows, setRows] = useState(null);
   const [mine, setMine] = useState(true);
@@ -468,7 +489,7 @@ function TradeLog({ klass, student, stocks }) {
       {!rows ? (
         <div className="text-center text-gray-400 py-6">불러오는 중...</div>
       ) : !rows.length ? (
-        <div className="text-center text-gray-400 py-8">아직 거래 기록이 없어요. 첫 투자를 해보세요! 📈</div>
+        <div className="text-center text-gray-400 py-8">아직 거래 기록이 없어요. 첫 투자를 해보세요!</div>
       ) : (
         rows.map((t) => (
           <div key={t.id} className="flex items-center gap-2 py-2 border-b border-gray-100 text-sm">

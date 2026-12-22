@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import RoomScene from '../three/RoomScene.jsx';
+import Icon from '../components/Icon.jsx';
 
 // 로그인 없이 3D 마이룸/정원을 구경하는 데모 (수업 시연용)
 const DEMO_ROOM = {
@@ -93,12 +94,12 @@ export default function DemoRoom() {
   return (
     <div className="max-w-4xl mx-auto p-4 space-y-4">
       <div className="flex items-center gap-3 flex-wrap">
-        <Link to="/" className="text-2xl">🏦</Link>
-        <h1 className="text-2xl text-purple-600">
-          {{ garden: '🌳 3D 정원', classroom: '🏫 3D 교실', cafe: '☕ 3D 카페', room: '🛋️ 3D 마이룸' }[space]} 미리보기
+        <Link to="/" aria-label="첫 화면으로" className="text-indigo-800"><Icon name="bank" size={26} /></Link>
+        <h1 className="text-2xl">
+          {{ garden: '3D 정원', classroom: '3D 교실', cafe: '3D 카페', room: '3D 마이룸' }[space]} 미리보기
         </h1>
         <div className="flex rounded-2xl bg-white shadow overflow-hidden">
-          {[['room', '🛋️ 방'], ['garden', '🌳 정원'], ['classroom', '🏫 교실'], ['cafe', '☕ 카페']].map(([id, label]) => (
+          {[['room', '방'], ['garden', '정원'], ['classroom', '교실'], ['cafe', '카페']].map(([id, label]) => (
             <button
               key={id}
               onClick={() => setSpace(id)}

@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import quotesHandler from './api/quotes.js';
 
 const root = resolve(process.cwd(), 'dist');
@@ -30,9 +30,10 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+// 다른 드라이브(D:\\…)를 가리키면 relative 가 절대 경로를 돌려주므로 그것도 막는다.
 const isInsideRoot = (filePath) => {
   const rel = relative(root, filePath);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('\\'));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
 async function serveStatic(req, res, pathname) {
@@ -45,14 +46,19 @@ async function serveStatic(req, res, pathname) {
     return;
   }
 
-  let filePath = requested;
+  let filePath = isInsideRoot(requested) ? requested : join(root, 'index.html');
   try {
     const info = await stat(filePath);
     if (info.isDirectory()) filePath = join(filePath, 'index.html');
   } catch {
+    // 배포로 이름이 바뀐 옛 파일(/assets/…)을 찾으면 화면 대신 404 를 줘야, 열려 있던 탭이 새로 고침으로 넘어간다.
+    if (pathname.startsWith('/assets/')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('not found');
+      return;
+    }
     filePath = join(root, 'index.html');
   }
-  if (!isInsideRoot(filePath)) filePath = join(root, 'index.html');
 
   try {
     const info = await stat(filePath);
@@ -73,7 +79,8 @@ async function serveStatic(req, res, pathname) {
 }
 
 const server = createServer(async (req, res) => {
-  const pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+  // new URL('//…') 은 예외를 던져 서버가 꺼지므로 주소를 직접 자른다.
+  const pathname = String(req.url || '/').split(/[?#]/)[0] || '/';
   // 자동 배포 환경에 따라 뒤에 슬래시가 붙어도 정적 SPA 폴백보다 먼저 API를 처리합니다.
   if (pathname.replace(/\/+$/, '') === '/api/quotes') {
     const apiRes = {

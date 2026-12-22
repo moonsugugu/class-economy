@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
+import Icon from '../../components/Icon.jsx';
 
 const missionPath = (classId) => collection(db, 'classes', classId, 'missions');
 const submissionPath = (classId) => collection(db, 'classes', classId, 'missionSubmissions');
@@ -32,7 +33,10 @@ export default function MissionsTab({ klass }) {
 
   useEffect(() => {
     const q = query(missionPath(klass.id), orderBy('createdAt', 'desc'));
-    return onSnapshot(q, (snap) => setMissions(snap.docs.map((item) => ({ id: item.id, ...item.data() }))));
+    return onSnapshot(q, (snap) => {
+      setNow(Date.now());
+      setMissions(snap.docs.map((item) => ({ id: item.id, ...item.data() })));
+    });
   }, [klass.id]);
 
   useEffect(() => {
@@ -41,9 +45,16 @@ export default function MissionsTab({ klass }) {
   }, [klass.id]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    // 진행 중인 미션의 '남은 분' 글자가 바뀌는 순간에만 다시 그려요.
+    const waits = missions
+      .filter((mission) => mission.status !== 'closed')
+      .map((mission) => Number(mission.deadlineAt) - Date.now())
+      .filter((left) => left > 0)
+      .map((left) => left % 60000);
+    if (!waits.length) return undefined;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(...waits) + 50);
+    return () => window.clearTimeout(timer);
+  }, [missions, now]);
 
   const submissionsByMission = useMemo(() => submissions.reduce((map, item) => {
     const list = map.get(item.missionId) || [];
@@ -149,15 +160,15 @@ export default function MissionsTab({ klass }) {
     <div className="space-y-4">
       <section className="bg-white rounded-3xl shadow p-6">
         <div className="flex items-start gap-3 mb-4">
-          <div className="text-3xl">🎯</div>
+          <Icon name="target" size={30} />
           <div>
-            <h2 className="text-xl font-bold text-indigo-700">오늘의 미션</h2>
+            <h2 className="text-xl font-bold">오늘의 미션</h2>
             <p className="text-sm text-gray-500 mt-1">미션을 만들고 제한 시간과 상금을 정해 주세요. 학생이 완료를 누르면 선생님 확인 뒤 상금이 지급됩니다.</p>
           </div>
         </div>
         <form onSubmit={createMission} className="grid gap-3 md:grid-cols-2">
-          <input value={form.title} onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))} placeholder="미션 제목 (예: 오늘의 경제 퀴즈)" className="rounded-xl border-2 border-gray-200 px-3 py-2 outline-none focus:border-indigo-400" />
-          <input value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} placeholder="미션 내용과 완료 조건" className="rounded-xl border-2 border-gray-200 px-3 py-2 outline-none focus:border-indigo-400" />
+          <input value={form.title} onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))} placeholder="미션 제목 (예: 오늘의 경제 퀴즈)" className="rounded-xl border border-gray-200 px-3 py-2 outline-none focus:border-indigo-400" />
+          <input value={form.description} onChange={(e) => setForm((prev) => ({ ...prev, description: e.target.value }))} placeholder="미션 내용과 완료 조건" className="rounded-xl border border-gray-200 px-3 py-2 outline-none focus:border-indigo-400" />
           <label className="flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2 text-sm text-gray-600">
             제한 시간
             <input type="number" min="1" value={form.minutes} onChange={(e) => setForm((prev) => ({ ...prev, minutes: e.target.value }))} className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-right" /> 분
@@ -166,7 +177,7 @@ export default function MissionsTab({ klass }) {
             성공 상금
             <input type="number" min="0" value={form.reward} onChange={(e) => setForm((prev) => ({ ...prev, reward: e.target.value }))} className="w-24 rounded-lg border border-gray-200 px-2 py-1 text-right" /> {klass.currency}
           </label>
-          <button type="submit" disabled={busy === 'create'} className="md:col-span-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-cyan-500 px-4 py-3 font-bold text-white shadow disabled:opacity-40">{busy === 'create' ? '등록 중…' : '➕ 오늘의 미션 등록'}</button>
+          <button type="submit" disabled={busy === 'create'} className="md:col-span-2 rounded-2xl bg-indigo-700 px-4 py-3 font-bold text-white shadow disabled:opacity-40">{busy === 'create' ? '등록 중…' : '오늘의 미션 등록'}</button>
         </form>
       </section>
 
@@ -175,7 +186,7 @@ export default function MissionsTab({ klass }) {
         const expired = Number(mission.deadlineAt) <= now;
         const closed = mission.status === 'closed';
         return (
-          <section key={mission.id} className={`rounded-3xl bg-white shadow p-5 border-2 ${closed || expired ? 'border-gray-100' : 'border-indigo-100'}`}>
+          <section key={mission.id} className={`rounded-3xl bg-white shadow p-5 border ${closed || expired ? 'border-gray-100' : 'border-indigo-100'}`}>
             <div className="flex items-start gap-3 flex-wrap">
               <div className="flex-1 min-w-[220px]">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -184,13 +195,13 @@ export default function MissionsTab({ klass }) {
                 </div>
                 <p className="mt-1 text-sm text-gray-600 whitespace-pre-wrap">{mission.description}</p>
                 <div className="mt-2 flex flex-wrap gap-3 text-xs text-gray-400">
-                  <span>🎁 상금 {fmt(mission.reward || 0)} {klass.currency}</span>
-                  <span>⏱️ {expired ? '시간 종료' : remainingLabel(mission.deadlineAt, now)}</span>
+                  <span>상금 {fmt(mission.reward || 0)} {klass.currency}</span>
+                  <span><Icon name="clock" size={14} className="mr-1 -mt-0.5" />{expired ? '시간 종료' : remainingLabel(mission.deadlineAt, now)}</span>
                   <span>마감 {dateLabel(mission.deadlineAt)}</span>
                 </div>
               </div>
               <div className="flex gap-2">
-                {!closed && expired && <button onClick={() => extendMission(mission)} disabled={busy === `extend-${mission.id}`} className="rounded-xl bg-amber-100 px-3 py-2 text-sm font-bold text-amber-700 disabled:opacity-40">⏱️ 추가 시간</button>}
+                {!closed && expired && <button onClick={() => extendMission(mission)} disabled={busy === `extend-${mission.id}`} className="rounded-xl bg-amber-100 px-3 py-2 text-sm font-bold text-amber-700 disabled:opacity-40">추가 시간</button>}
                 {!closed && <button onClick={() => closeMission(mission)} disabled={busy === `close-${mission.id}`} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-500 disabled:opacity-40">종료</button>}
               </div>
             </div>
@@ -200,7 +211,7 @@ export default function MissionsTab({ klass }) {
                 <div className="space-y-2">
                   {missionSubmissions.map((submission) => (
                     <div key={submission.id} className="flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2 text-sm">
-                      <span className="text-lg">{submission.status === 'approved' ? '✅' : '📝'}</span>
+                      <Icon name={submission.status === 'approved' ? 'check' : 'receipt'} size={18} className={submission.status === 'approved' ? 'text-emerald-700' : 'text-gray-400'} />
                       <span className="flex-1"><b>{submission.studentName || '학생'}</b><span className="ml-2 text-xs text-gray-400">{dateLabel(submission.submittedAt)}</span></span>
                       {submission.status === 'approved' ? <span className="text-xs font-bold text-emerald-600">상금 지급 완료</span> : <button onClick={() => approveSubmission(submission)} disabled={busy === `approve-${submission.id}`} className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">확인하고 {fmt(mission.reward || 0)} 지급</button>}
                     </div>

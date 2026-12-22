@@ -7,14 +7,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useApp } from '../../context/AppContext';
-import { fmt, makeClassCode, netAssets } from '../../lib/util';
+import { fmt, makeClassCode, netAssets, parseAmount } from '../../lib/util';
 import {
   changePct, advance, usedTicks, makeInitialMarket, makeCustomStock, mergeSeedStocks, stockListsEqual,
   MARKET_PATH, MARKET_LABEL, DEFAULT_TICK_LIMIT, MAX_TICK_LIMIT, normalizedTickLimit, AUTO_TICK_MS, DEFAULT_FX, todayKey,
   pendingSchedule, SCHEDULE_LABEL, fetchRealQuotes, applyRealPrices,
   DEFAULT_KRW_PER_UNIT,
 } from '../../lib/stocks';
-import { applyScheduledTicks } from '../../lib/marketSync';
+import { applyScheduledTicks, repairMarketStocks } from '../../lib/marketSync';
 import { SHOP_PRESETS } from '../../lib/shopPresets';
 import { grossPay, taxOf } from '../../lib/jobs';
 import { TAX_PARTS, TAX_LEDGER_ID, taxRates } from '../../lib/taxes';
@@ -41,10 +41,12 @@ import RecoveryTab from './RecoveryTab.jsx';
 import MissionsTab from './MissionsTab.jsx';
 import LotteryTab from './LotteryTab.jsx';
 import FeatureGuideModal from '../../components/FeatureGuideModal.jsx';
+import Icon from '../../components/Icon.jsx';
+import ThemeSwitch from '../../components/ThemeSwitch.jsx';
 import StudentShowcaseTab from './StudentShowcaseTab.jsx';
 
 const card = 'bg-white rounded-3xl shadow p-6';
-const input = 'rounded-xl border-2 border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
+const input = 'rounded-xl border border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
 const btn = 'rounded-xl px-4 py-2 text-white shadow transition disabled:opacity-40';
 const koCollator = new Intl.Collator('ko-KR', { sensitivity: 'base', numeric: false });
 const naturalCollator = new Intl.Collator('ko-KR', { sensitivity: 'base', numeric: true });
@@ -97,6 +99,18 @@ const sortStudents = (students, mode, metrics = new Map(), direction = 'asc') =>
   return list.sort((a, b) => koCollator.compare(a.name || '', b.name || '') * factor);
 };
 
+/** 잠깐 보였다 사라지는 안내. 새 안내가 뜨면 이전 타이머를 취소해요. */
+function useFlash(ms) {
+  const [msg, setMsg] = useState('');
+  const timer = useRef(null);
+  const flash = (text) => {
+    clearTimeout(timer.current);
+    setMsg(text);
+    timer.current = setTimeout(() => setMsg(''), ms);
+  };
+  return [msg, flash];
+}
+
 export default function TeacherDashboard() {
   const navigate = useNavigate();
   const { teacher, authReady, logoutTeacher } = useApp();
@@ -108,6 +122,8 @@ export default function TeacherDashboard() {
   const [pendingSubmissionCount, setPendingSubmissionCount] = useState(0);
   const [newClassName, setNewClassName] = useState('');
   const [showInvite, setShowInvite] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const createLock = useRef(false);
 
   useEffect(() => {
     if (!teacher) return;
@@ -151,58 +167,69 @@ export default function TeacherDashboard() {
 
   const createClass = async () => {
     const name = newClassName.trim();
-    if (!name) return;
-    const ref = await addDoc(collection(db, 'classes'), {
-      name,
-      code: makeClassCode(),
-      joinPin: String(Math.floor(1000 + Math.random() * 9000)), // 학생 입장 비밀번호 4자리
-      teacherUid: teacher.uid,
-      currency: '미소',
-      salary: 100,
-      depositRate: 2,
-      savingsRate: 5,
-      loanRate: 10,
-      loanLimit: 1000,
-      lotteryPrice: DEFAULT_LOTTERY_PRICE,
-      lotteryWinProbability: DEFAULT_LOTTERY_WIN_PROBABILITY,
-      lotteryPrize: DEFAULT_LOTTERY_PRIZE,
-      lotterySupportRate: DEFAULT_LOTTERY_SUPPORT_RATE,
-      lotterySupportRecipients: DEFAULT_LOTTERY_RECIPIENTS,
-      lotteryDistributionRate: DEFAULT_LOTTERY_DISTRIBUTION_RATE,
-      lotterySupportFund: 0,
-      createdAt: serverTimestamp(),
-    });
-    setNewClassName('');
-    setClassId(ref.id);
+    if (!name || createLock.current) return;
+    createLock.current = true;
+    setCreating(true);
+    try {
+      const ref = await addDoc(collection(db, 'classes'), {
+        name,
+        code: makeClassCode(),
+        joinPin: String(Math.floor(1000 + Math.random() * 9000)), // 학생 입장 비밀번호 4자리
+        teacherUid: teacher.uid,
+        currency: '미소',
+        salary: 100,
+        depositRate: 2,
+        savingsRate: 5,
+        loanRate: 10,
+        loanLimit: 1000,
+        lotteryPrice: DEFAULT_LOTTERY_PRICE,
+        lotteryWinProbability: DEFAULT_LOTTERY_WIN_PROBABILITY,
+        lotteryPrize: DEFAULT_LOTTERY_PRIZE,
+        lotterySupportRate: DEFAULT_LOTTERY_SUPPORT_RATE,
+        lotterySupportRecipients: DEFAULT_LOTTERY_RECIPIENTS,
+        lotteryDistributionRate: DEFAULT_LOTTERY_DISTRIBUTION_RATE,
+        lotterySupportFund: 0,
+        createdAt: serverTimestamp(),
+      });
+      setNewClassName('');
+      setClassId(ref.id);
+    } catch (error) {
+      alert(`학급을 만들지 못했어요: ${error.message}`);
+    } finally {
+      createLock.current = false;
+      setCreating(false);
+    }
   };
 
+  const alertCount = pendingCount + pendingPaymentCount + pendingSubmissionCount;
   const tabs = [
-    ['students', '🧑‍🎓', '학생', 'from-emerald-400 to-teal-500'],
-    ['showcase', '🏠', '학생 구경', 'from-pink-400 to-violet-500'],
-    ['shop', '🏪', '상점', 'from-amber-400 to-orange-500'],
-    ['alerts', '🔔', pendingCount + pendingPaymentCount + pendingSubmissionCount ? `알림 ${pendingCount + pendingPaymentCount + pendingSubmissionCount}` : '알림', 'from-rose-400 to-pink-500'],
-    ['stocks', '📈', '주식', 'from-blue-400 to-indigo-500'],
-    ['missions', '🎯', '오늘의 미션', 'from-indigo-400 to-cyan-500'],
-    ['jobs', '🧑‍🍳', '직업', 'from-teal-400 to-emerald-500'],
-    ['fund', '🏛️', '공동기금', 'from-emerald-400 to-green-500'],
-    ['lottery', '🎟️', '복권', 'from-fuchsia-400 to-indigo-500'],
-    ['seats', '🪑', '자리', 'from-teal-400 to-cyan-500'],
-    ['reports', '🐞', '건의함', 'from-fuchsia-400 to-rose-500'],
-    ['recovery', '🧯', '파산·회생', 'from-rose-400 to-orange-500'],
-    ['settings', '⚙️', '설정', 'from-slate-400 to-gray-500'],
+    ['students', 'users', '학생'],
+    ['showcase', 'eye', '학생 구경'],
+    ['shop', 'store', '상점'],
+    ['alerts', 'bell', alertCount ? `알림 ${alertCount}` : '알림'],
+    ['stocks', 'chart', '주식'],
+    ['missions', 'target', '오늘의 미션'],
+    ['jobs', 'briefcase', '직업'],
+    ['fund', 'coins', '공동기금'],
+    ['lottery', 'ticket', '복권'],
+    ['seats', 'chair', '자리'],
+    ['reports', 'message', '건의함'],
+    ['recovery', 'lifebuoy', '파산·회생'],
+    ['settings', 'settings', '설정'],
   ];
+  const headBtn = 'inline-flex items-center gap-2 rounded-lg border border-white/25 px-3 py-2 text-sm hover:bg-white/10 transition-colors';
 
   return (
-    <div className="max-w-5xl mx-auto p-4 md:p-6">
-      {/* 헤더 배너 */}
-      <header className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 text-white shadow-lg p-6 mb-5">
-        <div className="absolute -right-6 -top-8 text-8xl opacity-20 select-none">🏫</div>
-        <div className="absolute right-24 bottom-2 text-4xl opacity-20 select-none">✨</div>
-        <div className="flex flex-wrap items-center gap-3 relative">
-          <button onClick={() => navigate('/')} className="text-4xl drop-shadow">🏦</button>
-          <div>
-            <h1 className="text-2xl leading-tight">{klass ? klass.name : '우리 반 경제나라'} <span className="opacity-70 text-base">선생님 대시보드</span></h1>
-            <p className="text-white/70 text-sm">👩‍🏫 {teacher.displayName}</p>
+    <div className="t-page max-w-5xl mx-auto p-4 md:p-6">
+      {/* 머리줄: 칠판색 한 가지. 장식 그림·그라데이션 없이 이름과 단추만 둔다. */}
+      <header className="app-header rounded-xl bg-indigo-800 text-white px-5 py-4 mb-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          <button onClick={() => navigate('/')} title="첫 화면으로" aria-label="첫 화면으로" className="app-logo grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-white/25 hover:bg-white/10 transition-colors">
+            <Icon name="bank" size={22} />
+          </button>
+          <div className="min-w-0">
+            <h1 className="text-xl leading-tight truncate">{klass ? klass.name : '우리 반 경제나라'}</h1>
+            <p className="text-sm text-indigo-200">선생님 대시보드 · {teacher.displayName}</p>
           </div>
           <div className="ml-auto flex items-center gap-2 flex-wrap">
             {klass && (
@@ -210,35 +237,36 @@ export default function TeacherDashboard() {
                 <button
                   onClick={() => navigator.clipboard.writeText(klass.code)}
                   title="클릭하면 복사돼요"
-                  className="bg-white/20 backdrop-blur rounded-2xl px-4 py-2 tracking-widest font-bold hover:bg-white/30 transition"
+                  className={headBtn + ' tracking-[0.18em]'}
                 >
-                  🔑 {klass.code}
+                  <Icon name="key" size={16} className="text-indigo-200" />{klass.code}
                 </button>
                 <button
                   onClick={() => setShowInvite(true)}
                   title="학생 초대 QR 코드 보기"
-                  className="bg-white text-indigo-600 rounded-2xl px-4 py-2 shadow hover:scale-105 transition"
+                  className="app-qr inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-indigo-800 hover:bg-indigo-50 transition-colors"
                 >
-                  📱 초대 QR
+                  <Icon name="qr" size={16} />초대 QR
                 </button>
-                <span className="bg-white/20 backdrop-blur rounded-2xl px-4 py-2">💰 {klass.currency}</span>
+                <span className="px-1 text-sm text-indigo-200">화폐 <b className="text-white">{klass.currency}</b></span>
               </>
             )}
             <button
               onClick={async () => { await logoutTeacher(); navigate('/'); }}
-              className="text-white/60 underline text-sm"
+              className="app-link text-sm text-indigo-200 underline underline-offset-4 hover:text-white"
             >
               로그아웃
             </button>
+            <ThemeSwitch />
           </div>
         </div>
         {/* 학급 선택/생성 */}
-        <div className="flex gap-2 mt-4 flex-wrap relative">
+        <div className="flex gap-2 mt-4 flex-wrap">
           {classes.length > 0 && (
             <select
               value={klass?.id || ''}
               onChange={(e) => setClassId(e.target.value)}
-              className="rounded-xl px-3 py-2 text-indigo-700 bg-white/90 outline-none"
+              className="rounded-lg px-3 py-2 text-sm text-gray-900 bg-white outline-none"
             >
               {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
@@ -247,49 +275,44 @@ export default function TeacherDashboard() {
             value={newClassName}
             onChange={(e) => setNewClassName(e.target.value)}
             placeholder="새 학급 이름 (예: 3학년 2반)"
-            className="rounded-xl px-3 py-2 bg-white/90 text-gray-700 outline-none flex-1 min-w-40 placeholder:text-gray-400"
+            className="app-newclass rounded-lg border border-white/25 bg-white/10 px-3 py-2 text-sm text-white outline-none flex-1 min-w-40 placeholder:text-indigo-200 focus:bg-white/15"
           />
-          <button onClick={createClass} className="rounded-xl px-4 py-2 bg-white text-indigo-600 shadow hover:scale-105 transition">
-            ➕ 학급 만들기
+          <button onClick={createClass} disabled={creating} className={headBtn + ' disabled:opacity-50'}>
+            {creating ? '처리 중...' : <><Icon name="plus" size={16} />학급 만들기</>}
           </button>
         </div>
       </header>
 
       {klass && (
         <>
-          <nav className="teacher-tab-nav mb-5 grid grid-cols-7 gap-2" aria-label="선생님 메뉴">
-            {[tabs.slice(0, 7), tabs.slice(7)].map((row, rowIndex) => (
-              <div key={rowIndex} className="contents">
-                {row.map(([id, emoji, label, grad]) => (
-                  <button
-                    key={id}
-                    onClick={() => setTab(id)}
-                    className={`min-w-0 rounded-2xl px-2 py-2.5 text-sm transition flex items-center justify-center gap-1.5 ${
-                      tab === id
-                        ? `bg-gradient-to-r ${grad} text-white shadow-lg scale-[1.02]`
-                        : 'bg-white text-gray-500 hover:scale-[1.02] shadow-sm'
-                    }`}
-                  >
-                    <span className="text-lg">{emoji}</span><span className="truncate">{label}</span>
-                  </button>
-                ))}
-              </div>
+          <nav className="teacher-tab-nav mb-5 flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-white p-1.5" aria-label="선생님 메뉴">
+            {tabs.map(([id, icon, label]) => (
+              <button
+                key={id}
+                onClick={() => setTab(id)}
+                aria-current={tab === id ? 'page' : undefined}
+                className={`rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                  tab === id ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <Icon name={icon} size={17} />{label}
+              </button>
             ))}
           </nav>
-          {tab === 'students' && <StudentsTab klass={klass} />}
-          {tab === 'showcase' && <StudentShowcaseTab klass={klass} />}
-          {tab === 'shop' && <ShopTab klass={klass} />}
-          {tab === 'alerts' && <AlertsTab klass={klass} />}
-          {tab === 'stocks' && <StocksTab klass={klass} />}
-          {tab === 'missions' && <MissionsTab klass={klass} />}
-          {tab === 'jobs' && <JobsTab klass={klass} />}
-          {tab === 'fund' && <FundTab klass={klass} />}
-          {tab === 'lottery' && <LotteryTab klass={klass} />}
-          {tab === 'seats' && <SeatsTab klass={klass} />}
-          {tab === 'reports' && <ReportsTab klass={klass} teacherEmail={teacher.email} />}
-          {tab === 'recovery' && <RecoveryTab klass={klass} />}
+          {tab === 'students' && <StudentsTab key={klass.id} klass={klass} />}
+          {tab === 'showcase' && <StudentShowcaseTab key={klass.id} klass={klass} />}
+          {tab === 'shop' && <ShopTab key={klass.id} klass={klass} />}
+          {tab === 'alerts' && <AlertsTab key={klass.id} klass={klass} />}
+          {tab === 'stocks' && <StocksTab key={klass.id} klass={klass} />}
+          {tab === 'missions' && <MissionsTab key={klass.id} klass={klass} />}
+          {tab === 'jobs' && <JobsTab key={klass.id} klass={klass} />}
+          {tab === 'fund' && <FundTab key={klass.id} klass={klass} />}
+          {tab === 'lottery' && <LotteryTab key={klass.id} klass={klass} />}
+          {tab === 'seats' && <SeatsTab key={klass.id} klass={klass} />}
+          {tab === 'reports' && <ReportsTab key={klass.id} klass={klass} teacherEmail={teacher.email} />}
+          {tab === 'recovery' && <RecoveryTab key={klass.id} klass={klass} />}
           {tab === 'settings' && (
-            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)]">
+            <div key={klass.id} className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)]">
               <div className="space-y-4">
                 <SettingsTab klass={klass} />
                 <EconomyEventsPanel klass={klass} />
@@ -321,7 +344,9 @@ function StudentsTab({ klass }) {
   const [selected, setSelected] = useState(new Set());
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, flash] = useFlash(3000);
+  const [paying, setPaying] = useState(false);
+  const payLock = useRef(false);
   const [sortMode, setSortMode] = useState('name');
   const [sortDirection, setSortDirection] = useState('asc');
   const [draggingId, setDraggingId] = useState(null);
@@ -436,10 +461,23 @@ function StudentsTab({ klass }) {
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(sortedStudents.map((s) => s.id)));
   const targets = activeStudents.filter((s) => selected.has(s.id));
 
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 3000); };
+  // 월급·상벌점·빠른 지급은 앞의 처리가 끝날 때까지 다시 눌러도 실행되지 않아요.
+  const runPayment = async (job) => {
+    if (payLock.current) return;
+    payLock.current = true;
+    setPaying(true);
+    try {
+      await job();
+    } catch (error) {
+      flash(`처리하지 못했어요: ${error.message} — 학생 현금을 확인한 뒤 다시 눌러 주세요.`);
+    } finally {
+      payLock.current = false;
+      setPaying(false);
+    }
+  };
 
   // 월급 = 기본 월급 + 직업 수당, 세금은 자동으로 학급 공동기금에 적립돼요
-  const paySalary = async () => {
+  const paySalary = () => runPayment(async () => {
     if (!targets.length) return flash('먼저 학생을 선택해 주세요.');
     const rate = taxRates(klass).salary;
     const batch = writeBatch(db);
@@ -460,21 +498,21 @@ function StudentsTab({ klass }) {
     await batch.commit();
     flash(
       totalTax > 0
-        ? `💰 ${targets.length}명 월급 지급! 실수령 ${fmt(totalNet)} · 세금 ${fmt(totalTax)}${klass.currency}가 누적됐어요. 공동기금 화면에서 정산해 주세요.`
-        : `💰 ${targets.length}명에게 월급 ${fmt(totalNet)}${klass.currency}를 지급했어요!`
+        ? `${targets.length}명 월급 지급! 실수령 ${fmt(totalNet)} · 세금 ${fmt(totalTax)}${klass.currency}가 누적됐어요. 공동기금 화면에서 정산해 주세요.`
+        : `${targets.length}명에게 월급 ${fmt(totalNet)}${klass.currency}를 지급했어요!`
     );
-  };
+  });
 
-  const adjust = async (sign) => {
-    const amt = Math.abs(Number(amount));
-    if (!amt) return flash('금액을 입력해 주세요.');
+  const adjust = (sign) => runPayment(async () => {
+    const amt = parseAmount(Math.abs(Number(amount)));
+    if (amt === null) return flash('금액을 1 이상의 정수로 입력해 주세요.');
     if (!targets.length) return flash('먼저 학생을 선택해 주세요.');
     const batch = writeBatch(db);
     targets.forEach((s) => batch.update(doc(db, 'classes', klass.id, 'students', s.id), { cash: increment(sign * amt) }));
     await batch.commit();
-    flash(`${sign > 0 ? '➕ 지급' : '➖ 차감'} 완료 (${targets.length}명, ${fmt(amt)}${klass.currency}${reason ? `, 사유: ${reason}` : ''})`);
+    flash(`${sign > 0 ? '지급' : '차감'} 완료 (${targets.length}명, ${fmt(amt)}${klass.currency}${reason ? `, 사유: ${reason}` : ''})`);
     setAmount(''); setReason('');
-  };
+  });
 
   const removeStudent = async (s) => {
     if (!confirm(`'${s.name}' 학생 계정을 보관할까요?\n학생 문서와 현금·예금·주식·거래 데이터는 삭제하지 않고 보관합니다.`)) return;
@@ -484,7 +522,7 @@ function StudentsTab({ klass }) {
       next.delete(s.id);
       return next;
     });
-    flash(`📦 ${s.name} 학생 계정을 보관했어요. 기존 데이터는 보존돼요.`);
+    flash(`${s.name} 학생 계정을 보관했어요. 기존 데이터는 보존돼요.`);
   };
 
   const deleteStudent = async (s) => {
@@ -495,7 +533,7 @@ function StudentsTab({ klass }) {
       next.delete(s.id);
       return next;
     });
-    flash(`🗑️ ${s.name} 학생을 삭제했어요.`);
+    flash(`${s.name} 학생을 삭제했어요.`);
   };
 
   const resetHeroProgress = async (s) => {
@@ -520,7 +558,7 @@ function StudentsTab({ klass }) {
           },
         });
       });
-      flash(`⚔️ ${s.name} 학생의 용사키우기 단계를 0단계로 리셋했어요.`);
+      flash(`${s.name} 학생의 용사키우기 단계를 0단계로 리셋했어요.`);
     } catch (error) {
       flash(`용사 단계 리셋 실패: ${error.message}`);
     } finally {
@@ -581,38 +619,39 @@ function StudentsTab({ klass }) {
     </button>
   );
 
-  // ⚡ 빠른 지급: 버튼 한 번으로 선택 학생에게 즉시 지급
-  const quickGive = async (amt) => {
+  // 빠른 지급: 버튼 한 번으로 선택 학생에게 즉시 지급
+  const quickGive = (amt) => runPayment(async () => {
     if (!targets.length) return flash('먼저 학생을 선택해 주세요.');
     const batch = writeBatch(db);
     targets.forEach((s) => batch.update(doc(db, 'classes', klass.id, 'students', s.id), { cash: increment(amt) }));
     await batch.commit();
-    flash(`⚡ ${targets.length}명에게 ${amt > 0 ? '+' : ''}${fmt(amt)}${klass.currency} ${amt > 0 ? '지급' : '차감'} 완료!`);
-  };
+    flash(`${targets.length}명에게 ${amt > 0 ? '+' : ''}${fmt(amt)}${klass.currency} ${amt > 0 ? '지급' : '차감'} 완료!`);
+  });
 
   return (
     <div className="space-y-4">
-      <div className={card + ' space-y-4'}>
+      <div className={card + ' pay-panel space-y-4'}>
         <div className="flex flex-wrap items-center gap-3">
-          <button onClick={paySalary} className={btn + ' bg-gradient-to-r from-emerald-400 to-teal-500 hover:opacity-90 text-lg'}>
-            💰 월급 지급 (기본 {fmt(klass.salary)}{klass.currency} + 직업 수당)
+          <button onClick={paySalary} disabled={paying} className={btn + ' bg-emerald-700 hover:brightness-95 text-lg'}>
+            {paying ? '처리 중...' : <>월급 지급 (기본 {fmt(klass.salary)}{klass.currency} + 직업 수당)</>}
           </button>
           {taxRates(klass).salary > 0 && (
             <span className="text-xs bg-emerald-50 text-emerald-700 rounded-xl px-3 py-1.5">
-              월급 세금 {taxRates(klass).salary}% → 🏛️공동기금
+              월급 세금 {taxRates(klass).salary}% →공동기금
             </span>
           )}
           <span className="text-sm text-gray-400">
-            {selected.size ? `✅ ${selected.size}명 선택됨` : '👇 아래에서 학생을 선택하세요'}
+            {selected.size ? `${selected.size}명 선택됨` : '아래에서 학생을 선택하세요'}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-gray-500 mr-1">⚡ 빠른 지급:</span>
+          <span className="text-sm text-gray-500 mr-1">빠른 지급:</span>
           {[5, 10, 50, 100].map((a) => (
             <button
               key={a}
               onClick={() => quickGive(a)}
-              className="rounded-xl px-4 py-2 bg-sky-100 text-sky-700 hover:bg-sky-500 hover:text-white transition shadow-sm text-lg tabular-nums"
+              disabled={paying}
+              className="coin rounded-xl px-4 py-2 bg-sky-100 text-sky-700 hover:bg-sky-700 hover:text-white transition shadow-sm text-lg tabular-nums"
             >
               +{a}
             </button>
@@ -622,7 +661,8 @@ function StudentsTab({ klass }) {
             <button
               key={a}
               onClick={() => quickGive(-a)}
-              className="rounded-xl px-3 py-2 bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white transition shadow-sm tabular-nums"
+              disabled={paying}
+              className="coin minus rounded-xl px-3 py-2 bg-rose-50 text-rose-500 hover:bg-rose-700 hover:text-white transition shadow-sm tabular-nums"
             >
               −{a}
             </button>
@@ -637,15 +677,15 @@ function StudentsTab({ klass }) {
             <label className="text-xs text-gray-400 block">사유 (선택)</label>
             <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="칭찬, 규칙 위반 등" className={input + ' w-44'} />
           </div>
-          <button onClick={() => adjust(1)} className={btn + ' bg-sky-500 hover:bg-sky-600'}>➕ 지급</button>
-          <button onClick={() => adjust(-1)} className={btn + ' bg-rose-500 hover:bg-rose-600'}>➖ 차감</button>
+          <button onClick={() => adjust(1)} disabled={paying} className={btn + ' bg-sky-500 hover:bg-sky-600'}>지급</button>
+          <button onClick={() => adjust(-1)} disabled={paying} className={btn + ' bg-rose-500 hover:bg-rose-600'}>차감</button>
         </div>
         {msg && <div className="text-indigo-600 bg-indigo-50 rounded-xl px-3 py-2">{msg}</div>}
       </div>
 
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <h3 className="text-xl mr-auto">🧑‍🎓 학생 목록</h3>
+          <h3 className="text-xl mr-auto">학생 목록</h3>
           <span className="text-sm text-gray-400">정렬</span>
           {[
             ['name', 'ㄱㄴㄷ순'],
@@ -727,13 +767,13 @@ function StudentsTab({ klass }) {
                       <div className="flex flex-wrap justify-end gap-1">
                         <button
                           onClick={() => removeStudent(s)}
-                          className="rounded px-1.5 py-1 text-[9px] bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white transition"
+                          className="rounded px-1.5 py-1 text-[9px] bg-amber-50 text-amber-600 hover:bg-amber-700 hover:text-white transition"
                       >
                         보관
                       </button>
                         <button
                           onClick={() => deleteStudent(s)}
-                          className="rounded px-1.5 py-1 text-[9px] bg-rose-50 text-rose-500 hover:bg-rose-500 hover:text-white transition"
+                          className="rounded px-1.5 py-1 text-[9px] bg-rose-50 text-rose-500 hover:bg-rose-700 hover:text-white transition"
                         >
                           삭제
                         </button>
@@ -741,7 +781,7 @@ function StudentsTab({ klass }) {
                           onClick={() => resetHeroProgress(s)}
                           disabled={resettingHeroId === s.id}
                           title="용사키우기 단계 0으로 리셋"
-                          className="rounded px-1.5 py-1 text-[9px] bg-indigo-50 text-indigo-600 hover:bg-indigo-500 hover:text-white transition disabled:opacity-40"
+                          className="rounded px-1.5 py-1 text-[9px] bg-indigo-50 text-indigo-600 hover:bg-indigo-700 hover:text-white transition disabled:opacity-40"
                         >
                           {resettingHeroId === s.id ? '...' : '용사 리셋'}
                         </button>
@@ -761,7 +801,7 @@ function StudentsTab({ klass }) {
         {archivedStudents.length > 0 && (
           <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <b className="text-amber-800">📦 보관된 학생 {archivedStudents.length}명</b>
+              <b className="text-amber-800">보관된 학생 {archivedStudents.length}명</b>
               <span className="text-xs text-amber-700">기존 데이터는 삭제되지 않았습니다.</span>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -804,12 +844,16 @@ function ShopTab({ klass }) {
 
   const add = async (e) => {
     e.preventDefault();
-    if (!form.name || !Number(form.price)) return;
+    if (!form.name || !form.price) return;
+    const price = parseAmount(form.price);
+    const qty = Number(form.qty);
+    if (price === null) return alert('가격은 1 이상의 정수로 입력해 주세요.');
+    if (!Number.isInteger(qty) || qty < 0) return alert('수량은 0 이상의 정수로 입력해 주세요.');
     await addDoc(collection(db, 'classes', klass.id, 'products'), {
       name: form.name,
       emoji: form.emoji || '🎁',
-      price: Number(form.price),
-      qty: Number(form.qty) || 0,
+      price,
+      qty,
       imageUrl: form.imageUrl.trim() || null,
       createdAt: serverTimestamp(),
     });
@@ -864,14 +908,14 @@ function ShopTab({ klass }) {
 
   return (
     <div className="space-y-4">
-      <div className="bg-gradient-to-r from-amber-100 to-orange-100 rounded-3xl p-5 flex items-center gap-4 flex-wrap">
-        <span className="text-4xl">🧺</span>
+      <div className="bg-amber-100 rounded-3xl p-5 flex items-center gap-4 flex-wrap">
+        <Icon name="store" size={34} className="text-amber-800" />
         <div className="flex-1 min-w-40">
           <div className="text-amber-800">뭘 팔지 고민되나요?</div>
           <div className="text-sm text-amber-600/70">특권 쿠폰·간식·문구·놀이 등 분야별 예시 상품 30종을 한 번에 담아 보세요. 가격과 수량은 나중에 수정할 수 있어요.</div>
         </div>
-        <button onClick={openPresets} className={btn + ' bg-amber-500 hover:bg-amber-600 text-lg'}>
-          🧺 예시 상품 담기
+        <button onClick={openPresets} className={btn + ' bg-amber-600 hover:bg-amber-700 text-lg'}>
+          예시 상품 담기
         </button>
       </div>
 
@@ -879,7 +923,7 @@ function ShopTab({ klass }) {
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setPresetOpen(false)}>
           <div className="bg-white rounded-3xl p-6 w-full max-w-2xl max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-3 mb-4">
-              <h3 className="text-xl">🧺 예시 상품 고르기</h3>
+              <h3 className="text-xl">예시 상품 고르기</h3>
               <span className="text-sm text-gray-400">{picked.size}개 선택됨</span>
               <button onClick={() => setPresetOpen(false)} className="ml-auto text-gray-400 text-xl">✕</button>
             </div>
@@ -893,7 +937,7 @@ function ShopTab({ klass }) {
                     const k = pKey(ci, ii);
                     const dup = products.some((p) => p.name === it.name);
                     return (
-                      <label key={k} className={`flex items-center gap-2 rounded-xl px-3 py-2 cursor-pointer border-2 transition ${
+                      <label key={k} className={`flex items-center gap-2 rounded-xl px-3 py-2 cursor-pointer border transition ${
                         picked.has(k) ? 'border-amber-300 bg-amber-50' : 'border-gray-100'
                       }`}>
                         <input type="checkbox" checked={picked.has(k)} onChange={() => togglePick(k)} className="w-4 h-4" />
@@ -906,8 +950,8 @@ function ShopTab({ klass }) {
                 </div>
               </div>
             ))}
-            <button onClick={addPresets} disabled={adding || !picked.size} className={btn + ' bg-amber-500 hover:bg-amber-600 w-full text-lg'}>
-              {adding ? '담는 중...' : `🛒 선택한 ${picked.size}개 상품 등록하기`}
+            <button onClick={addPresets} disabled={adding || !picked.size} className={btn + ' bg-amber-600 hover:bg-amber-700 w-full text-lg'}>
+              {adding ? '담는 중...' : `선택한 ${picked.size}개 상품 등록하기`}
             </button>
           </div>
         </div>
@@ -933,7 +977,7 @@ function ShopTab({ klass }) {
           <label className="text-xs text-gray-400 block">이미지 URL (선택)</label>
           <input value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} placeholder="https://..." className={input + ' w-full'} />
         </div>
-        <button className={btn + ' bg-amber-500 hover:bg-amber-600'}>+ 상품 등록</button>
+        <button className={btn + ' bg-amber-600 hover:bg-amber-700'}>+ 상품 등록</button>
       </form>
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -945,10 +989,34 @@ function ShopTab({ klass }) {
 }
 
 function ProductCard({ p, klass }) {
-  const [price, setPrice] = useState(p.price);
-  const [qty, setQty] = useState(p.qty);
+  // null이면 선생님이 건드리지 않은 칸이라 서버의 최신 값(팔린 뒤 재고 등)을 그대로 보여 줘요.
+  const [price, setPrice] = useState(null);
+  const [qty, setQty] = useState(null);
   const ref = doc(db, 'classes', klass.id, 'products', p.id);
-  const dirty = Number(price) !== p.price || Number(qty) !== p.qty;
+  const priceDirty = price !== null && (price === '' || Number(price) !== p.price);
+  const qtyDirty = qty !== null && (qty === '' || Number(qty) !== p.qty);
+  const dirty = priceDirty || qtyDirty;
+
+  // 선생님이 실제로 바꾼 칸만 저장해요.
+  const save = async () => {
+    const patch = {};
+    if (priceDirty) {
+      // 이미 올린 상품은 0원(무료 나눔)으로도 고칠 수 있다 — 예전부터 되던 동작
+      patch.price = Number(price) === 0 && price !== '' ? 0 : parseAmount(price);
+      if (patch.price === null) return alert('가격은 0 이상의 정수로 입력해 주세요.');
+    }
+    if (qtyDirty) {
+      patch.qty = Number(qty);
+      if (qty === '' || !Number.isInteger(patch.qty) || patch.qty < 0) return alert('수량은 0 이상의 정수로 입력해 주세요.');
+    }
+    try {
+      await updateDoc(ref, patch);
+      setPrice(null);
+      setQty(null);
+    } catch (error) {
+      alert(`저장하지 못했어요: ${error.message}`);
+    }
+  };
 
   return (
     <div className="bg-white rounded-3xl shadow p-5">
@@ -966,24 +1034,25 @@ function ProductCard({ p, klass }) {
       <div className="flex items-end gap-2">
         <div>
           <label className="text-xs text-gray-400 block">가격</label>
-          <input type="number" value={price} onChange={(e) => setPrice(e.target.value)} className={input + ' w-20'} />
+          <input type="number" value={price ?? p.price} onChange={(e) => setPrice(e.target.value)} className={input + ' w-20'} />
         </div>
         <div>
           <label className="text-xs text-gray-400 block">수량</label>
-          <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} className={input + ' w-16'} />
+          <input type="number" value={qty ?? p.qty} onChange={(e) => setQty(e.target.value)} className={input + ' w-16'} />
         </div>
         <button
           disabled={!dirty}
-          onClick={() => updateDoc(ref, { price: Number(price), qty: Number(qty) })}
-          className={btn + ' bg-indigo-400 hover:bg-indigo-500 text-sm'}
+          onClick={save}
+          className={btn + ' bg-indigo-600 hover:bg-indigo-700 text-sm'}
         >
           저장
         </button>
         <button
           onClick={() => confirm(`'${p.name}' 상품을 삭제할까요?`) && deleteDoc(ref)}
-          className="ml-auto text-gray-300 hover:text-rose-500 text-xl"
+          title="상품 삭제" aria-label="상품 삭제"
+          className="ml-auto text-gray-400 hover:text-rose-600"
         >
-          🗑️
+          <Icon name="trash" size={18} />
         </button>
       </div>
     </div>
@@ -996,7 +1065,7 @@ function AlertsTab({ klass }) {
   const [paymentRequests, setPaymentRequests] = useState([]);
   const [paymentSubmissions, setPaymentSubmissions] = useState([]);
   const [busyId, setBusyId] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, flash] = useFlash(3500);
   const [purchasesOpen, setPurchasesOpen] = useState(true);
 
   const createdAtOf = (record) => {
@@ -1052,11 +1121,9 @@ function AlertsTab({ klass }) {
         tx.update(studentRef, { cash: (Number(student.cash) || 0) + amount });
         tx.update(requestRef, { status: 'approved', approvedAt: Date.now(), paidAmount: amount });
       });
-      setMsg(`✅ ${request.studentName || '학생'}에게 ${fmt(paid)}${klass.currency}를 지급했어요.`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`${request.studentName || '학생'}에게 ${fmt(paid)}${klass.currency}를 지급했어요.`);
     } catch (error) {
-      setMsg(`지급 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`지급 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1110,11 +1177,9 @@ function AlertsTab({ klass }) {
           createdAt: serverTimestamp(),
         });
       });
-      setMsg(`✅ ${submission.studentName || '학생'} 학생의 ${fmt(paid)}${klass.currency} 납부를 확인했어요.`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`${submission.studentName || '학생'} 학생의 ${fmt(paid)}${klass.currency} 납부를 확인했어요.`);
     } catch (error) {
-      setMsg(`학생 제출 승인 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`학생 제출 승인 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1130,8 +1195,7 @@ function AlertsTab({ klass }) {
         rejectedAt: Date.now(),
       });
     } catch (error) {
-      setMsg(`학생 제출 반려 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`학생 제출 반려 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1149,8 +1213,7 @@ function AlertsTab({ klass }) {
         tx.update(purchaseRef, { status: 'done', completedAt: Date.now() });
       });
     } catch (error) {
-      setMsg(`구매 완료 처리 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`구매 완료 처리 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1191,11 +1254,9 @@ function AlertsTab({ klass }) {
           tx.update(ledgerRef, { pending: increment(-tax), shop: increment(-tax), updatedAt: Date.now() });
         }
       });
-      setMsg(`↩️ ${purchase.studentName} 학생에게 ${fmt(refund)}${klass.currency}를 환불하고 구매를 반려했어요.`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`↩️ ${purchase.studentName} 학생에게 ${fmt(refund)}${klass.currency}를 환불하고 구매를 반려했어요.`);
     } catch (error) {
-      setMsg(`구매 반려 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`구매 반려 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1212,8 +1273,7 @@ function AlertsTab({ klass }) {
     try {
       await deleteDoc(doc(db, 'classes', klass.id, 'purchases', purchase.id));
     } catch (error) {
-      setMsg(`구매 알림 삭제 실패: ${error.message}`);
-      window.setTimeout(() => setMsg(''), 3500);
+      flash(`구매 알림 삭제 실패: ${error.message}`);
     } finally {
       setBusyId('');
     }
@@ -1221,16 +1281,16 @@ function AlertsTab({ klass }) {
 
   return (
     <div className={card}>
-      <h3 className="mb-4 text-xl">🔔 알림·지급요청</h3>
+      <h3 className="mb-4 text-xl">알림·지급요청</h3>
       {msg && <div className="mb-3 rounded-xl bg-indigo-50 px-3 py-2 text-sm text-indigo-700">{msg}</div>}
       <div className="mb-5 space-y-2">
         {paymentRequests.map((request) => (
-          <div key={request.id} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${request.status === 'pending' ? 'border-2 border-sky-200 bg-sky-50' : 'bg-gray-50 text-gray-400'}`}>
-            <span className="text-2xl">🧾</span>
+          <div key={request.id} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${request.status === 'pending' ? 'border border-sky-200 bg-sky-50' : 'bg-gray-50 text-gray-400'}`}>
+            <Icon name="receipt" size={24} className="shrink-0" />
             <div className="min-w-0 flex-1"><b>{request.studentName}</b> 학생의 지급요청 <span className="ml-1 text-sm text-gray-500">{fmt(request.amount)} {klass.currency}</span><p className="truncate text-sm text-gray-500">이유: {request.reason}</p></div>
             {request.status === 'pending' ? (
               <div className="flex shrink-0 gap-1.5">
-                <button onClick={() => approvePaymentRequest(request)} disabled={busyId === request.id} className={btn + ' bg-emerald-500 hover:bg-emerald-600 text-sm'}>✅ 확인하고 지급</button>
+                <button onClick={() => approvePaymentRequest(request)} disabled={busyId === request.id} className={btn + ' bg-emerald-500 hover:bg-emerald-600 text-sm'}>확인하고 지급</button>
                 <button onClick={() => rejectPaymentRequest(request)} disabled={busyId === request.id} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-500 disabled:opacity-40">반려</button>
               </div>
             ) : <span className="shrink-0 text-sm">{request.status === 'approved' ? '지급 완료' : '반려됨'}</span>}
@@ -1239,19 +1299,19 @@ function AlertsTab({ klass }) {
         {!paymentRequests.length && <div className="py-2 text-center text-sm text-gray-400">지급요청이 없어요.</div>}
       </div>
       <div className="mb-5 space-y-2">
-        <h4 className="text-lg text-gray-700">💸 학생 제출·납부 <span className="text-sm font-normal text-gray-400">({paymentSubmissions.length})</span></h4>
+        <h4 className="text-lg text-gray-700">학생 제출·납부 <span className="text-sm font-normal text-gray-400">({paymentSubmissions.length})</span></h4>
         {paymentSubmissions.map((submission) => {
           const pendingSubmission = submission.status === 'pending';
           return (
-            <div key={submission.id} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${pendingSubmission ? 'border-2 border-violet-200 bg-violet-50' : submission.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-400'}`}>
-              <span className="text-2xl">💸</span>
+            <div key={submission.id} className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${pendingSubmission ? 'border border-violet-200 bg-violet-50' : submission.status === 'approved' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-50 text-gray-400'}`}>
+              <Icon name="coins" size={24} className="shrink-0" />
               <div className="min-w-0 flex-1">
                 <b>{submission.studentName || '학생'}</b> 학생의 제출 <span className="ml-1 text-sm text-gray-500">{fmt(submission.amount)} {klass.currency}</span>
                 <p className="truncate text-sm text-gray-500">사유: {submission.reason || '사유 없음'}</p>
               </div>
               {pendingSubmission ? (
                 <div className="flex shrink-0 gap-1.5">
-                  <button onClick={() => approvePaymentSubmission(submission)} disabled={Boolean(busyId)} className={btn + ' bg-emerald-500 hover:bg-emerald-600 text-sm'}>✅ 확인하고 받기</button>
+                  <button onClick={() => approvePaymentSubmission(submission)} disabled={Boolean(busyId)} className={btn + ' bg-emerald-500 hover:bg-emerald-600 text-sm'}>확인하고 받기</button>
                   <button onClick={() => rejectPaymentSubmission(submission)} disabled={Boolean(busyId)} className="rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-500 disabled:opacity-40">반려</button>
                 </div>
               ) : <span className="shrink-0 text-sm">{submission.status === 'approved' ? '납부 완료' : '반려됨'}</span>}
@@ -1261,7 +1321,7 @@ function AlertsTab({ klass }) {
         {!paymentSubmissions.length && <div className="py-2 text-center text-sm text-gray-400">학생 제출이 없어요.</div>}
       </div>
       <div className="mb-3 flex items-center gap-2">
-        <h4 className="text-lg text-gray-700">🛒 학생 구매 알림 <span className="text-sm font-normal text-gray-400">({purchases.length})</span></h4>
+        <h4 className="text-lg text-gray-700">학생 구매 알림 <span className="text-sm font-normal text-gray-400">({purchases.length})</span></h4>
         <button
           type="button"
           onClick={() => setPurchasesOpen((open) => !open)}
@@ -1276,7 +1336,7 @@ function AlertsTab({ klass }) {
             key={o.id}
             className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${
               o.status === 'pending'
-                ? 'bg-amber-50 border-2 border-amber-200'
+                ? 'bg-amber-50 border border-amber-200'
                 : o.status === 'rejected'
                   ? 'bg-rose-50 text-rose-500'
                   : 'bg-gray-50 text-gray-400'
@@ -1294,12 +1354,12 @@ function AlertsTab({ klass }) {
                   disabled={Boolean(busyId)}
                   className={btn + ' bg-emerald-500 hover:bg-emerald-600 text-sm'}
                 >
-                  ✅ 지급 완료
+                  지급 완료
                 </button>
                 <button
                   onClick={() => rejectPurchase(o)}
                   disabled={Boolean(busyId)}
-                  className="rounded-xl border border-rose-200 px-3 py-2 text-sm text-rose-500 hover:bg-rose-500 hover:text-white disabled:opacity-40"
+                  className="rounded-xl border border-rose-200 px-3 py-2 text-sm text-rose-500 hover:bg-rose-700 hover:text-white disabled:opacity-40"
                 >
                   ↩️ 구매 반려
                 </button>
@@ -1312,9 +1372,9 @@ function AlertsTab({ klass }) {
               onClick={() => deletePurchaseNotice(o)}
               disabled={Boolean(busyId)}
               title="구매 알림 삭제"
-              className="shrink-0 rounded-lg px-2 py-1 text-gray-300 hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
+              className="shrink-0 rounded-lg px-2 py-1 text-gray-300 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
             >
-              🗑️
+              <Icon name="trash" size={18} />
             </button>
           </div>
         ))}
@@ -1333,7 +1393,7 @@ function StocksTab({ klass }) {
   const [editPrice, setEditPrice] = useState('');
   const [cName, setCName] = useState('');
   const [cPrice, setCPrice] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, flash] = useFlash(4000);
   const [pulling, setPulling] = useState(false);
   const timer = useRef(null);
   const migrated = useRef(false);
@@ -1343,7 +1403,25 @@ function StocksTab({ klass }) {
   const used = usedTicks(market);
   const left = Math.max(0, limit - used);
 
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 4000); };
+  // 종목 목록은 항상 서버의 최신 목록 위에서 바꿔요. (화면의 옛 목록으로 덮어쓰지 않게)
+  const stockLock = useRef(false);
+  const changeStocks = async (change, extra = {}) => {
+    if (stockLock.current) { flash('앞의 변경을 저장하는 중이에요. 잠시 뒤 다시 눌러 주세요.'); return false; }
+    stockLock.current = true;
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(mref);
+        if (!snap.exists()) throw new Error('시장이 아직 열리지 않았어요.');
+        tx.update(mref, { stocks: change(mergeSeedStocks(snap.data().stocks || [])), ...extra, updatedAt: Date.now() });
+      });
+      return true;
+    } catch (e) {
+      flash('저장하지 못했어요: ' + e.message);
+      return false;
+    } finally {
+      stockLock.current = false;
+    }
+  };
 
   useEffect(() => {
     migrated.current = false;
@@ -1369,7 +1447,7 @@ function StocksTab({ klass }) {
       const batch = writeBatch(db);
       old.docs.forEach((d) => batch.delete(d.ref)); // 옛 문서 정리
       await batch.commit();
-      flash('✅ 주식 데이터를 새 구조로 옮겼어요! (데이터 사용량 약 1/20로 절약)');
+      flash('주식 데이터를 새 구조로 옮겼어요! (데이터 사용량 약 1/20로 절약)');
     })();
   }, [market, klass.id]);
 
@@ -1379,13 +1457,13 @@ function StocksTab({ klass }) {
     const stocks = mergeSeedStocks(market.stocks);
     const needsRepair = !stockListsEqual(market.stocks, stocks);
     if (!needsRepair) return;
-    updateDoc(mref, { stocks, updatedAt: Date.now() })
-      .then(() => flash(
+    repairMarketStocks(klass.id)
+      .then((changed) => changed && flash(
         stocks.length > market.stocks.length
-          ? `📈 새 한국·미국 종목 ${stocks.length - market.stocks.length}개를 추가하고 종목명을 정리했어요!`
-          : '📈 잘못 표시되던 주식 이름을 정리했어요!'
+          ? `새 한국·미국 종목 ${stocks.length - market.stocks.length}개를 추가하고 종목명을 정리했어요!`
+          : '잘못 표시되던 주식 이름을 정리했어요!'
       ))
-      .catch((e) => flash('⚠️ 새 종목을 추가하지 못했어요: ' + e.message));
+      .catch((e) => flash('새 종목을 추가하지 못했어요: ' + e.message));
   }, [market?.stocks, klass.id]);
 
   // 예약 시세 변동(아침 8:30 · 오후 3:00)이 밀려 있으면 적용
@@ -1395,7 +1473,7 @@ function StocksTab({ klass }) {
 
   const initMarket = () => setDoc(mref, makeInitialMarket());
 
-  // 📡 수동으로 실제 주식 시세를 그대로 반영 (자동변동과 달리 하루 횟수는 차감하지 않아요)
+  // 수동으로 실제 주식 시세를 그대로 반영 (자동변동과 달리 하루 횟수는 차감하지 않아요)
   const pullReal = async () => {
     // 예전 축소 가격(삼성전자 70 등)을 쓰던 학급은 금액이 크게 바뀌므로 한 번 확인해요
     const old = (market.stocks || []).find((s) => s.market === 'KR');
@@ -1407,32 +1485,34 @@ function StocksTab({ klass }) {
     setPulling(true);
     try {
       const { prices, fx, partial } = await fetchRealQuotes();
-      await updateDoc(mref, {
-        stocks: applyRealPrices(market.stocks || [], prices),
-        ...(fx ? { fx } : {}),
-        realAt: Date.now(),
-        updatedAt: Date.now(),
-      });
+      const applied = await changeStocks((stocks) => applyRealPrices(stocks, prices), { ...(fx ? { fx } : {}), realAt: Date.now() });
+      if (!applied) return;
       const count = Object.keys(prices || {}).length;
-      flash(`📡 실제 시세 ${count}개 종목을 반영했어요! ${fx ? `(환율 1$ = ${fmt(fx)}원)` : ''}${partial ? ' · 일부 종목은 다음 시도에 갱신돼요.' : ''}`);
+      flash(`실제 시세 ${count}개 종목을 반영했어요! ${fx ? `(환율 1$ = ${fmt(fx)}원)` : ''}${partial ? ' · 일부 종목은 다음 시도에 갱신돼요.' : ''}`);
     } catch (e) {
-      flash('⚠️ ' + e.message + ' — 잠시 후 다시 시도해 주세요.');
+      flash('' + e.message + ' — 잠시 후 다시 시도해 주세요.');
     } finally {
       setPulling(false);
     }
   };
 
   // 랜덤 시세 변동 — 트랜잭션으로 하루 횟수를 정확히 차감
-  const tick = async () => {
+  // startedAt은 자동 변동일 때만 넘겨요. 화면 두 개에서 켜도 1분 59초에 한 번만 움직이게 마지막 자동 변동 시각을 확인해요.
+  const autoTickedElsewhere = (m, startedAt) => Boolean(startedAt)
+    && Math.abs(startedAt - (Number(m.autoTickAt) || 0)) < AUTO_TICK_MS - 5000; // 5초는 타이머 오차 여유
+
+  const tick = async (startedAt) => {
     try {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(mref);
         if (!snap.exists()) throw new Error('시장이 아직 열리지 않았어요.');
         const m = snap.data();
+        if (autoTickedElsewhere(m, startedAt)) return;
         const today = todayKey();
         const u = m.tickDate === today ? (m.tickCount || 0) : 0;
         if (u >= limit) throw new Error(`오늘 시세 변동을 모두 사용했어요! (${limit}회) 내일 다시 할 수 있어요.`);
         tx.update(mref, {
+          ...(startedAt ? { autoTickAt: startedAt } : {}),
           stocks: (m.stocks || []).map((s) => advance(s)),
           tickCount: u + 1,
           tickDate: today,
@@ -1440,23 +1520,26 @@ function StocksTab({ klass }) {
         });
       });
     } catch (e) {
-      flash('⚠️ ' + e.message);
+      flash('' + e.message);
       setAutoMode(null);
     }
   };
 
   // 실제 시세 자동 변동 — 실제 시세를 성공적으로 가져온 경우에만 하루 횟수를 차감
-  const tickReal = async () => {
+  const tickReal = async (startedAt) => {
     if (pulling) return;
     setPulling(true);
     try {
       const { prices, fx, partial } = await fetchRealQuotes();
       let count = 0;
       let nextUsed = used + 1;
+      let skipped = false;
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(mref);
         if (!snap.exists()) throw new Error('시장이 아직 열리지 않았어요.');
         const m = snap.data();
+        skipped = autoTickedElsewhere(m, startedAt);
+        if (skipped) return;
         const today = todayKey();
         const u = m.tickDate === today ? (m.tickCount || 0) : 0;
         if (u >= limit) throw new Error(`오늘 시세 변동을 모두 사용했어요! (${limit}회) 내일 다시 할 수 있어요.`);
@@ -1470,14 +1553,16 @@ function StocksTab({ klass }) {
           stocks: nextStocks,
           ...(fx ? { fx } : {}),
           realAt: Date.now(),
+          autoTickAt: startedAt,
           tickCount: u + 1,
           tickDate: today,
           updatedAt: Date.now(),
         });
       });
-      flash(`📡 실제 시세 자동변동 완료 · ${count}개 종목 반영 · 오늘 ${nextUsed}/${limit}회${partial ? ' · 일부 종목은 다음 시도에 갱신돼요.' : ''}`);
+      if (skipped) return;
+      flash(`실제 시세 자동변동 완료 · ${count}개 종목 반영 · 오늘 ${nextUsed}/${limit}회${partial ? ' · 일부 종목은 다음 시도에 갱신돼요.' : ''}`);
     } catch (e) {
-      flash('⚠️ 실제 시세 자동변동 실패: ' + e.message);
+      flash('실제 시세 자동변동 실패: ' + e.message);
       setAutoMode(null);
     } finally {
       setPulling(false);
@@ -1485,7 +1570,7 @@ function StocksTab({ klass }) {
   };
 
   const toggleAuto = (mode) => {
-    if (pulling) return flash('⏳ 시세를 불러오는 중에는 자동 모드를 바꿀 수 없어요.');
+    if (pulling) return flash('시세를 불러오는 중에는 자동 모드를 바꿀 수 없어요.');
     setAutoMode((current) => current === mode ? null : mode);
   };
 
@@ -1494,7 +1579,7 @@ function StocksTab({ klass }) {
     if (!autoMode) return;
     if (left <= 0) { setAutoMode(null); flash('오늘 횟수를 다 써서 자동 변동을 껐어요.'); return; }
     const run = autoMode === 'real' ? tickReal : tick;
-    timer.current = setInterval(run, AUTO_TICK_MS);
+    timer.current = setInterval(() => run(Date.now()), AUTO_TICK_MS);
     return () => clearInterval(timer.current);
   }, [autoMode, left <= 0, klass.id]);
 
@@ -1503,31 +1588,23 @@ function StocksTab({ klass }) {
     const name = cName.trim();
     const price = Math.max(1, Math.floor(Number(cPrice)));
     if (!name || !price) return flash('종목 이름과 시작 가격을 모두 입력해 주세요.');
-    await updateDoc(mref, {
-      stocks: [...market.stocks, makeCustomStock(name, price)],
-      updatedAt: Date.now(),
-    });
+    const stock = makeCustomStock(name, price);
+    if (!(await changeStocks((stocks) => [...stocks, stock]))) return;
     setCName(''); setCPrice('');
-    flash(`🏫 '${name}' 종목을 만들었어요!`);
+    flash(`'${name}' 종목을 만들었어요!`);
   };
 
   const savePrice = async () => {
     const p = Math.max(1, Math.floor(Number(editPrice)));
     if (!p) return;
-    await updateDoc(mref, {
-      stocks: market.stocks.map((s) => (s.symbol === edit.symbol ? advance(s, p) : s)),
-      updatedAt: Date.now(),
-    });
+    if (!(await changeStocks((stocks) => stocks.map((s) => (s.symbol === edit.symbol ? advance(s, p) : s))))) return;
     setEdit(null);
-    flash('💰 가격을 바꿨어요! 학생 화면에 바로 반영돼요.');
+    flash('가격을 바꿨어요! 학생 화면에 바로 반영돼요.');
   };
 
   const delStock = async () => {
     if (!confirm(`'${edit.name}' 종목을 없앨까요?\n이 종목을 가진 학생의 평가액에서도 사라져요.`)) return;
-    await updateDoc(mref, {
-      stocks: market.stocks.filter((s) => s.symbol !== edit.symbol),
-      updatedAt: Date.now(),
-    });
+    if (!(await changeStocks((stocks) => stocks.filter((s) => s.symbol !== edit.symbol)))) return;
     setEdit(null);
   };
 
@@ -1540,7 +1617,7 @@ function StocksTab({ klass }) {
           아직 주식 시장이 열리지 않았어요.<br />
           한국 대표주 20개 + 미국 대표주 20개로 시장을 열어 보세요!
         </p>
-        <button onClick={initMarket} className={btn + ' bg-indigo-500 hover:bg-indigo-600 text-lg'}>📈 주식 시장 열기</button>
+        <button onClick={initMarket} className={btn + ' bg-indigo-500 hover:bg-indigo-600 text-lg'}>주식 시장 열기</button>
         {msg && <p className="mt-4 text-indigo-600">{msg}</p>}
       </div>
     );
@@ -1571,20 +1648,20 @@ function StocksTab({ klass }) {
       {/* 시세 변동 + 남은 횟수 */}
       <div className={card}>
         <div className="flex flex-wrap items-center gap-3">
-          <h3 className="text-xl">📈 우리 반 주식 시장</h3>
+          <h3 className="text-xl">우리 반 주식 시장</h3>
           <button
             onClick={pullReal}
             disabled={pulling}
-            className={btn + ' bg-gradient-to-r from-blue-500 to-indigo-500 hover:opacity-90 text-lg'}
+            className={btn + ' bg-blue-700 hover:brightness-95 text-lg'}
           >
-            {pulling ? '불러오는 중...' : '📡 실제 시세 반영 (수동)'}
+            {pulling ? '불러오는 중...' : '실제 시세 반영 (수동)'}
           </button>
           <button
-            onClick={tick}
+            onClick={() => tick()}
             disabled={left <= 0}
-            className={btn + ' bg-indigo-400 hover:bg-indigo-500'}
+            className={btn + ' bg-indigo-600 hover:bg-indigo-700'}
           >
-            🎲 랜덤 변동
+            랜덤 변동
           </button>
           <div className="flex items-center gap-2">
             <span className={`px-3 py-1.5 rounded-xl tabular-nums ${
@@ -1598,20 +1675,20 @@ function StocksTab({ klass }) {
         {/* 사용량 막대 */}
         <div className="h-2 bg-gray-100 rounded-full mt-3 overflow-hidden">
           <div
-            className={`h-full rounded-full transition-all ${left === 0 ? 'bg-rose-400' : left <= 3 ? 'bg-amber-400' : 'bg-emerald-400'}`}
+            className={`h-full rounded-full transition-all ${left === 0 ? 'bg-rose-600' : left <= 3 ? 'bg-amber-600' : 'bg-emerald-600'}`}
             style={{ width: `${Math.min(100, (used / limit) * 100)}%` }}
           />
         </div>
         <div className="mt-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold text-indigo-700">⏱️ 자동변동</span>
+            <span className="text-sm font-bold text-indigo-700">자동변동</span>
             <button
               type="button"
               onClick={() => toggleAuto('real')}
               disabled={left <= 0}
               className={`rounded-xl px-3 py-2 text-sm transition disabled:opacity-40 ${autoMode === 'real' ? 'bg-blue-600 text-white shadow' : 'bg-white text-blue-600 border border-blue-200 hover:bg-blue-50'}`}
             >
-              {autoMode === 'real' ? '⏹ 실제 시세 자동변동 중' : '📡 실제 시세 자동변동'}
+              {autoMode === 'real' ? '실제 시세 자동변동 중' : '실제 시세 자동변동'}
             </button>
             <button
               type="button"
@@ -1619,28 +1696,28 @@ function StocksTab({ klass }) {
               disabled={left <= 0}
               className={`rounded-xl px-3 py-2 text-sm transition disabled:opacity-40 ${autoMode === 'random' ? 'bg-violet-600 text-white shadow' : 'bg-white text-violet-600 border border-violet-200 hover:bg-violet-50'}`}
             >
-              {autoMode === 'random' ? '⏹ 랜덤 자동변동 중' : '🎲 랜덤 자동변동'}
+              {autoMode === 'random' ? '랜덤 자동변동 중' : '랜덤 자동변동'}
             </button>
             <span className="text-xs text-indigo-500">1분 59초마다 실행 · 이 화면이 켜져 있는 동안 · 두 모드 모두 1회 차감</span>
           </div>
         </div>
         {msg && <div className="mt-3 text-indigo-600 bg-indigo-50 rounded-xl px-3 py-2">{msg}</div>}
         <p className="text-xs text-gray-400 mt-2">
-          📡 <b>실제 시세 반영</b>은 진짜 주식 가격을 그대로 가져와요 — 한국 주식은 <b>원(₩)</b>, 미국 주식은 <b>달러($)</b> 단위 그대로예요.
+          <b>실제 시세 반영</b>은 진짜 주식 가격을 그대로 가져와요 — 한국 주식은 <b>원(₩)</b>, 미국 주식은 <b>달러($)</b> 단위 그대로예요.
           수동 반영은 횟수를 차감하지 않고, 아래 자동변동 버튼만 횟수를 차감해요.
           {market?.realAt && (
             <b className="text-blue-500"> (마지막 반영: {new Date(market.realAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })})</b>
           )}
           <br />
-          ⏰ 버튼을 누르지 않아도 <b>{SCHEDULE_LABEL}</b>에 실제 시세로 저절로 갱신돼요.
-          🎲 랜덤 변동은 하루 횟수 안에서만 쓸 수 있어요 (⚙️설정에서 변경). 자동변동은 실제 시세·랜덤 모드 모두 실행할 때마다 1회씩 차감돼요.
+          버튼을 누르지 않아도 <b>{SCHEDULE_LABEL}</b>에 실제 시세로 저절로 갱신돼요.
+          랜덤 변동은 하루 횟수 안에서만 쓸 수 있어요 (설정에서 변경). 자동변동은 실제 시세·랜덤 모드 모두 실행할 때마다 1회씩 차감돼요.
         </p>
       </div>
 
       {/* 우리 반 종목 만들기 */}
       <form onSubmit={addCustom} className={card + ' flex flex-wrap items-end gap-3'}>
         <div>
-          <h3 className="text-lg">🏫 우리 반 종목 만들기</h3>
+          <h3 className="text-lg">우리 반 종목 만들기</h3>
           <p className="text-xs text-gray-400">예: 급식왕 주식회사, 3반 문구점 — 우리 반만의 종목을 만들어요 ({customCount}개)</p>
         </div>
         <div className="flex-1 min-w-40">
@@ -1657,7 +1734,7 @@ function StocksTab({ klass }) {
       {/* 종목 목록 */}
       <div className={card}>
         <div className="flex gap-2 mb-3 flex-wrap">
-          {[['ALL', '전체'], ['KR', '🇰🇷 한국'], ['US', '🇺🇸 미국'], ['CUSTOM', '🏫 우리반']].map(([id, label]) => (
+          {[['ALL', '전체'], ['KR', '한국'], ['US', '미국'], ['CUSTOM', '우리반']].map(([id, label]) => (
             <button
               key={id}
               onClick={() => setFilter(id)}
@@ -1666,7 +1743,7 @@ function StocksTab({ klass }) {
               {label}
             </button>
           ))}
-          <span className="ml-auto text-sm text-gray-400 self-center">종목을 누르면 가격을 직접 바꿀 수 있어요 ✏️</span>
+          <span className="ml-auto text-sm text-gray-400 self-center">종목을 누르면 가격을 직접 바꿀 수 있어요</span>
         </div>
         <div className="grid md:grid-cols-2 gap-x-8">
           {list.map((s) => {
@@ -1678,7 +1755,7 @@ function StocksTab({ klass }) {
                 onClick={() => { setEdit(s); setEditPrice(String(s.price)); }}
                 className="flex items-center gap-2 border-b border-gray-100 py-2 text-left hover:bg-indigo-50/50 rounded-lg px-1"
               >
-                <span>{MARKET_LABEL[s.market] || '🏫'}</span>
+                <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[s.market] || '우리 반'}</span>
                 <span className="flex-1 min-w-0 truncate">{s.name}</span>
                 <span className="text-right leading-tight tabular-nums whitespace-nowrap">
                   <span className="block">{prices.actual}</span>
@@ -1701,7 +1778,7 @@ function StocksTab({ klass }) {
       {edit && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setEdit(null)}>
           <div className="bg-white rounded-3xl p-6 w-full max-w-sm space-y-3" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-xl">{MARKET_LABEL[edit.market] || '🏫'} {edit.name}</h3>
+            <h3 className="text-xl flex items-center gap-2">{edit.name} <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[edit.market] || '우리 반'}</span></h3>
             <p className="text-sm text-gray-400">현재 가격 {stockPriceLabels(edit).actual} ({fmt(stockPriceLabels(edit).classValue)} {klass.currency})</p>
             <div>
               <label className="text-xs text-gray-400 block">새 가격</label>
@@ -1724,7 +1801,7 @@ function StocksTab({ klass }) {
                 </button>
               ))}
             </div>
-            <button onClick={savePrice} className={btn + ' bg-indigo-500 hover:bg-indigo-600 w-full text-lg'}>💰 가격 바꾸기</button>
+            <button onClick={savePrice} className={btn + ' bg-indigo-500 hover:bg-indigo-600 w-full text-lg'}>가격 바꾸기</button>
             {edit.market === 'CUSTOM' && (
               <button onClick={delStock} className="w-full text-sm text-rose-500 underline">이 종목 없애기</button>
             )}
@@ -1757,11 +1834,24 @@ function SettingsTab({ klass }) {
   });
   const [form, setForm] = useState(init);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => { setForm(init()); }, [klass.id]);
 
   const save = async (e) => {
     e.preventDefault();
+    const wholeFields = [
+      ['salary', '월급 금액'], ['loanLimit', '대출 한도'],
+      ['heroWinReward', '용사 전투 승리 보상'], ['heroLoseReward', '용사 전투 패배 보상'],
+      ...(form.priceInflationMode === PRICE_MODE_PERCENT ? [] : [['priceInflationValue', '아이템당 추가 금액']]),
+    ];
+    // 바꾼 칸만 검사한다. 예전에 소수로 저장해 둔 학급도 다른 설정은 그대로 저장할 수 있어야 한다.
+    const before = init();
+    const badWhole = wholeFields.find(([key]) => String(form[key]) !== String(before[key])
+      && (!Number.isInteger(Number(form[key] || 0)) || Number(form[key]) < 0));
+    const badRate = [['depositRate', '예금 이율'], ['savingsRate', '적금 이율']].find(([key]) => Number(form[key]) < 0);
+    setError(badWhole ? `${badWhole[1]}은(는) 0 이상의 정수로 입력해 주세요.` : badRate ? `${badRate[1]}은 0 이상으로 입력해 주세요.` : '');
+    if (badWhole || badRate) return;
     const taxValues = Object.fromEntries(TAX_PARTS.map(({ key, field }) => [
       field,
       key === 'stockBuy' ? 0 : key === 'stockSell' ? 5 : Math.max(0, Math.min(100, Number(form[field]) || 0)),
@@ -1803,7 +1893,7 @@ function SettingsTab({ klass }) {
 
   return (
     <form onSubmit={save} className={card + ' w-full space-y-4'}>
-      <h3 className="text-xl">⚙️ 학급 설정</h3>
+      <h3 className="text-xl">학급 설정</h3>
       {field('학급 이름', 'name')}
       {field('화폐 단위', 'currency', 'text', '예: 미소, 달란트, 별, 포인트 — 자유롭게 정해요.')}
       {field(
@@ -1822,7 +1912,7 @@ function SettingsTab({ klass }) {
       {field('학생 1명 대출 한도', 'loanLimit', 'number', '상환하지 않은 대출 원금의 합이 이 한도를 넘지 않도록 해요.')}
       <div className="rounded-2xl border border-emerald-100 bg-emerald-50/60 p-4 space-y-3">
         <div>
-          <h4 className="font-bold text-emerald-700">🏛️ 거래별 공동기금 세율</h4>
+          <h4 className="font-bold">거래별 공동기금 세율</h4>
           <p className="text-xs text-emerald-600 mt-1">거래 금액 × 세율을 세금으로 떼어 공동기금에 모아요. 소수점 이하는 버립니다. 기존 학급은 기존 세율을 모든 항목의 기본값으로 사용해요.</p>
         </div>
         {TAX_PARTS.map(({ field: taxField, label, description }) => (
@@ -1869,16 +1959,17 @@ function SettingsTab({ klass }) {
         `현재 설정: ${pricePolicyLabel(form, form.currency || '포인트')} · 학급 상점, 용사 상점, 내 공간 아이템에 적용돼요. 기존 구매·보유 데이터는 바뀌지 않아요.`
       )}
       <button className={btn + ' bg-indigo-500 hover:bg-indigo-600 text-lg w-full'}>저장하기</button>
-      {saved && <p className="text-emerald-600 text-center">✅ 저장되었어요!</p>}
+      {error && <p className="text-rose-500 text-center">{error}</p>}
+      {saved && <p className="text-emerald-600 text-center">저장되었어요!</p>}
     </form>
   );
 }
 
-/* ---------- 🔒 학생별 비밀번호 관리 ---------- */
+/* ---------- 학생별 비밀번호 관리 ---------- */
 function PinManager({ klass }) {
   const [students, setStudents] = useState([]);
   const [edit, setEdit] = useState({});   // studentId → 입력 중인 값
-  const [msg, setMsg] = useState('');
+  const [msg, flash] = useFlash(3000);
   const [show, setShow] = useState(false);
 
   useEffect(() => {
@@ -1886,25 +1977,23 @@ function PinManager({ klass }) {
     return onSnapshot(q, (s) => setStudents(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter(isActiveStudent)));
   }, [klass.id]);
 
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 3000); };
-
   const savePin = async (s) => {
     const v = String(edit[s.id] ?? '').replace(/\D/g, '').slice(0, 4);
     if (v.length !== 4) return flash('숫자 4자리로 입력해 주세요.');
     await updateDoc(doc(db, 'classes', klass.id, 'students', s.id), { pin: v });
     setEdit((e) => ({ ...e, [s.id]: undefined }));
-    flash(`✅ ${s.name} 학생의 비밀번호를 ${v}로 바꿨어요.`);
+    flash(`${s.name} 학생의 비밀번호를 ${v}로 바꿨어요.`);
   };
 
   return (
     <div className={card + ' w-full space-y-3'}>
       <div className="flex items-center gap-2">
-        <h3 className="text-xl">🔒 학생 비밀번호</h3>
+        <h3 className="text-xl">학생 비밀번호</h3>
         <button
           onClick={() => setShow((v) => !v)}
           className="ml-auto text-sm rounded-xl px-3 py-1 bg-gray-100 text-gray-600"
         >
-          {show ? '🙈 가리기' : '👀 보기'}
+          {show ? '가리기' : '보기'}
         </button>
       </div>
       <p className="text-xs text-gray-400">
@@ -1930,7 +2019,7 @@ function PinManager({ klass }) {
                       inputMode="numeric"
                       maxLength={4}
                       autoFocus
-                      className="w-20 rounded-lg border-2 border-indigo-300 px-2 py-1 text-center tracking-widest outline-none"
+                      className="w-20 rounded-lg border border-indigo-300 px-2 py-1 text-center tracking-widest outline-none"
                     />
                     <button onClick={() => savePin(s)} className="text-sm rounded-lg px-2.5 py-1 bg-indigo-500 text-white">저장</button>
                     <button onClick={() => setEdit((e) => ({ ...e, [s.id]: undefined }))} className="text-gray-400 text-sm">취소</button>

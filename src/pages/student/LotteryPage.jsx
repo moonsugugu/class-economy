@@ -6,6 +6,7 @@ import {
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import { lotterySettings, lotteryWeekKey } from '../../lib/lottery';
+import Icon from '../../components/Icon.jsx';
 
 export default function LotteryPage() {
   const { klass, student } = useOutletContext();
@@ -76,7 +77,7 @@ export default function LotteryPage() {
         });
       });
       flash(won ? 'win' : 'ok', won
-        ? `🎉 축하해요! ${fmt(prize)}${klass.currency}에 당첨됐어요!`
+        ? `축하해요! ${fmt(prize)}${klass.currency}에 당첨됐어요!`
         : `아쉽지만 꽝이에요. 복권 금액의 ${settings.supportRate}%가 지원금으로 쌓였어요.`);
     } catch (error) {
       flash('err', error.message);
@@ -87,11 +88,10 @@ export default function LotteryPage() {
 
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-fuchsia-500 via-purple-500 to-indigo-600 p-6 text-white shadow-lg">
-        <span className="absolute -right-3 -top-6 text-8xl opacity-20">🎟️</span>
+      <div className="relative overflow-hidden rounded-3xl bg-fuchsia-700 p-6 text-white shadow-lg">
         <div className="relative">
           <div className="text-sm text-white/75">행운을 모아 어려운 친구를 도와요</div>
-          <h2 className="mt-1 text-3xl">🎟️ 학급 복권</h2>
+          <h2 className="mt-1 text-3xl">학급 복권</h2>
           <p className="mt-2 text-sm text-white/80">일주일에 한 장만 살 수 있어요.</p>
           <div className="mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
             <div className="rounded-2xl bg-white/15 p-3"><div className="text-xs text-white/70">복권 가격</div><b>{fmt(settings.price)}</b></div>
@@ -105,7 +105,7 @@ export default function LotteryPage() {
       {msg && <div className={`rounded-2xl px-4 py-3 font-bold ${msg.type === 'win' ? 'bg-yellow-100 text-yellow-800' : msg.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>{msg.text}</div>}
 
       <div className="rounded-3xl bg-white p-6 text-center shadow">
-        <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-full bg-gradient-to-br from-yellow-200 to-fuchsia-200 text-6xl shadow-inner">🎫</div>
+        <div className="mx-auto flex h-28 w-28 items-center justify-center rounded-full bg-yellow-100 text-amber-700"><Icon name="ticket" size={56} /></div>
         <h3 className="mt-4 text-xl text-gray-700">이번 주 복권</h3>
         <p className="mt-1 text-sm text-gray-400">{purchasedThisWeek ? '이번 주 복권을 이미 구매했어요.' : `현재 현금 ${fmt(student.cash)}${klass.currency}`}</p>
         <button
@@ -121,7 +121,7 @@ export default function LotteryPage() {
       {lottery.weekKey === weekKey && lottery.lastAt && (
         <div className={`rounded-3xl p-5 shadow ${lottery.lastWon ? 'bg-yellow-50 text-yellow-800' : 'bg-gray-50 text-gray-600'}`}>
           <b>최근 추첨 결과</b>
-          <p className="mt-1">{lottery.lastWon ? `🎉 ${fmt(lottery.lastPrize || 0)}${klass.currency} 당첨!` : '아쉽지만 다음 주에 다시 도전해 보세요.'}</p>
+          <p className="mt-1">{lottery.lastWon ? `${fmt(lottery.lastPrize || 0)}${klass.currency} 당첨!` : '아쉽지만 다음 주에 다시 도전해 보세요.'}</p>
         </div>
       )}
     </div>

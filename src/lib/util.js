@@ -2,6 +2,12 @@ export function fmt(n) {
   return Number(n || 0).toLocaleString('ko-KR');
 }
 
+/** 입력값을 1 이상 정수 금액으로 바꿔요. 음수·0·소수·숫자가 아닌 값·너무 큰 값은 null */
+export function parseAmount(value, max = 1_000_000_000) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : null;
+}
+
 export function makeClassCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   return Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');

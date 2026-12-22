@@ -9,6 +9,7 @@ import { HERO_ITEM_MAP, HERO_SLOTS, heroBattlePower, heroDisplayName, normalizeH
 import RoomScene from '../../three/RoomScene.jsx';
 import HeroCardVisual from '../../components/HeroCardVisual.jsx';
 import HeroLoadoutList from '../../components/HeroLoadoutList.jsx';
+import Icon from '../../components/Icon.jsx';
 
 const placedCountFor = (student, spaceId) => {
   const config = spaceConfig(spaceId);
@@ -21,11 +22,11 @@ const unlockedSpaceCountFor = (student) => SPACE_TABS.filter((entry) => isSpaceU
 const roomMetricFor = (student, spaceId) => {
   const config = spaceConfig(spaceId);
   if (!isSpaceUnlocked(student, spaceId)) {
-    return { icon: '🔒', label: '미개방', detail: `${config.visitLabel} 잠김`, locked: true };
+    return { icon: 'lock', label: '미개방', detail: `${config.visitLabel} 잠김`, locked: true };
   }
   const placed = placedCountFor(student, spaceId);
   return {
-    icon: '🏠',
+    icon: 'home',
     label: placed ? `${placed}개 배치` : '비어 있음',
     detail: `${config.visitLabel} · ${unlockedSpaceCountFor(student)}/8 공간 열림`,
   };
@@ -34,8 +35,8 @@ const roomMetricFor = (student, spaceId) => {
 const heroMetricFor = (student) => {
   const hero = normalizeHero(student?.rpg);
   return hero.character
-    ? { icon: '⚔️', label: `${hero.clearedLevel}단계`, detail: `전투력 ${fmt(heroBattlePower(hero))}` }
-    : { icon: '⚔️', label: '미시작', detail: '아직 용사를 시작하지 않았어요.', locked: true };
+    ? { icon: 'sword', label: `${hero.clearedLevel}단계`, detail: `전투력 ${fmt(heroBattlePower(hero))}` }
+    : { icon: 'sword', label: '미시작', detail: '아직 용사를 시작하지 않았어요.', locked: true };
 };
 
 export default function StudentShowcaseTab({ klass }) {
@@ -84,13 +85,12 @@ export default function StudentShowcaseTab({ klass }) {
       <div className="teacher-showcase-header rounded-3xl p-5 text-white shadow-lg">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <div className="teacher-showcase-kicker">CLASS SHOWCASE</div>
-            <h2 className="text-2xl font-bold">🏠 학생 공간 · ⚔️ 용사 구경</h2>
+            <h2 className="text-2xl font-bold">학생 공간 · 용사 구경</h2>
             <p className="mt-1 text-sm text-white/70">학생을 선택하면 꾸민 공간과 장착한 용사의 모습을 선생님 화면에서 볼 수 있어요.</p>
           </div>
           <div className="ml-auto flex rounded-2xl bg-black/15 p-1">
-            <button type="button" onClick={() => setView('room')} className={`rounded-xl px-3 py-2 text-sm font-bold transition ${view === 'room' ? 'bg-white text-pink-600 shadow' : 'text-white/70 hover:bg-white/10'}`}>🏠 집 놀러가기</button>
-            <button type="button" onClick={() => setView('hero')} className={`rounded-xl px-3 py-2 text-sm font-bold transition ${view === 'hero' ? 'bg-white text-indigo-600 shadow' : 'text-white/70 hover:bg-white/10'}`}>⚔️ 용사 구경</button>
+            <button type="button" onClick={() => setView('room')} className={`rounded-xl px-3 py-2 text-sm font-bold transition ${view === 'room' ? 'bg-white text-indigo-800 shadow' : 'text-white/70 hover:bg-white/10'}`}>집 놀러가기</button>
+            <button type="button" onClick={() => setView('hero')} className={`rounded-xl px-3 py-2 text-sm font-bold transition ${view === 'hero' ? 'bg-white text-indigo-600 shadow' : 'text-white/70 hover:bg-white/10'}`}>용사 구경</button>
           </div>
         </div>
       </div>
@@ -114,14 +114,14 @@ export default function StudentShowcaseTab({ klass }) {
                     key={item.id}
                     type="button"
                     onClick={() => selectStudent(item.id)}
-                    className={`rounded-2xl border-2 px-2 py-2 text-left transition hover:-translate-y-0.5 ${selected?.id === item.id ? 'border-indigo-400 bg-indigo-50 shadow' : 'border-gray-100 bg-gray-50 hover:border-indigo-200'}`}
+                    className={`rounded-2xl border px-2 py-2 text-left transition ${selected?.id === item.id ? 'border-indigo-400 bg-indigo-50 shadow' : 'border-gray-100 bg-gray-50 hover:border-indigo-200'}`}
                   >
                     <div className="flex items-center gap-2">
                       <span className="text-2xl">{item.avatar?.base || '🙂'}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold text-gray-700">{item.name}</span>
                         <span className={`showcase-student-metric ${metric.locked ? 'showcase-student-metric-muted' : view === 'room' ? 'showcase-student-metric-room' : 'showcase-student-metric-hero'}`} title={metric.detail}>
-                          <span aria-hidden="true">{metric.icon}</span> {metric.label}
+                          <Icon name={metric.icon} size={14} className="-mt-0.5" /> {metric.label}
                         </span>
                       </span>
                     </div>
@@ -134,13 +134,12 @@ export default function StudentShowcaseTab({ klass }) {
           {selected && view === 'room' && (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-xl font-bold text-pink-600">{selected.avatar?.base || '🙂'} {selected.name}의 {currentSpace.label}</h3>
+                <h3 className="text-xl font-bold">{selected.avatar?.base || '🙂'} {selected.name}의 {currentSpace.label}</h3>
                 <span className="text-xs text-gray-400">선생님 관람 모드 · 편집 불가</span>
               </div>
               <div className="showcase-space-summary">
                 <div className="showcase-space-summary-main">
-                  <span className="showcase-space-summary-kicker">SPACE VISIT</span>
-                  <strong>{currentSpace.icon} {currentSpace.label}</strong>
+                  <strong>{currentSpace.label}</strong>
                   <p>{spaceUnlocked ? `${selected.name}이 꾸민 ${currentSpace.visitLabel}의 현재 모습이에요.` : '아직 잠금 해제하지 않은 공간이에요.'}</p>
                 </div>
                 <div className="showcase-space-stat-grid">
@@ -170,9 +169,9 @@ export default function StudentShowcaseTab({ klass }) {
                       type="button"
                       onClick={() => unlocked && setSpace(entry.id)}
                       disabled={!unlocked}
-                      className={`shrink-0 whitespace-nowrap px-3 py-2 text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${space === entry.id ? 'bg-pink-500 text-white' : 'text-gray-500 hover:bg-pink-50'}`}
+                      className={`shrink-0 whitespace-nowrap px-3 py-2 text-xs transition disabled:cursor-not-allowed disabled:opacity-40 ${space === entry.id ? 'bg-indigo-700 text-white' : 'text-gray-500 hover:bg-indigo-50'}`}
                     >
-                      {unlocked ? entry.icon : '🔒'} {entry.visitLabel}
+                      {!unlocked && <Icon name="lock" size={13} className="-mt-0.5" />} {entry.visitLabel}
                     </button>
                   );
                 })}
@@ -203,8 +202,7 @@ export default function StudentShowcaseTab({ klass }) {
             <section className="teacher-hero-showcase rounded-3xl p-5 shadow-xl">
               <div className="teacher-hero-showcase-head">
                 <div>
-                  <div className="teacher-hero-showcase-kicker">HERO GALLERY</div>
-                  <h3 className="mt-1 text-2xl font-black">{selected.name}의 용사 프로필</h3>
+                  <h3 className="mt-1 text-2xl font-bold">{selected.name}의 용사 프로필</h3>
                   <p className="mt-1 text-sm text-indigo-100/75">학생이 지금 장착한 장비가 그대로 입혀져 보여요. 칸마다 그 장비의 등급이 표시돼요.</p>
                 </div>
                 <div className="teacher-hero-stage-pill">
@@ -216,12 +214,11 @@ export default function StudentShowcaseTab({ klass }) {
                 <div className="hero-showcase-portrait">
                   {hero?.character
                     ? <HeroCardVisual hero={hero} size="min(340px, calc(100vw - 4.5rem))" animated className="hero-showcase-card" />
-                    : <div className="teacher-hero-empty-card">❔</div>}
+                    : <div className="teacher-hero-empty-card"><Icon name="help" size={40} /></div>}
                   {hero?.character && <div className="hero-showcase-portrait-note">장비 {HERO_SLOTS.filter(([slot]) => hero.equipment?.[slot]).length}/6 · 펫 {hero.pet ? '있음' : '없음'}</div>}
                 </div>
                 <div className="min-w-0 text-white">
-                  <div className="text-xs font-bold tracking-[0.2em] text-cyan-200">HERO PROFILE</div>
-                  <h3 className="mt-1 text-3xl font-black">{hero?.character ? heroDisplayName(hero) : `${selected.name}의 용사`}</h3>
+                  <h3 className="mt-1 text-3xl font-bold">{hero?.character ? heroDisplayName(hero) : `${selected.name}의 용사`}</h3>
                   <div className="mt-2 text-sm text-indigo-100">학생 {selected.name} · {hero?.character ? HERO_ITEM_MAP[hero.character]?.name : '아직 캐릭터를 구매하지 않았어요.'}</div>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <span className="rounded-xl bg-white/15 px-3 py-2 text-sm">정복 단계 <b>{hero?.clearedLevel || 0} / 100</b></span>

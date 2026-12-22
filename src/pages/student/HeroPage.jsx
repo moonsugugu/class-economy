@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
-import { doc, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, runTransaction } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
-import { itemPrice } from '../../lib/pricing';
+import { itemPrice, refundBase } from '../../lib/pricing';
 import {
   HERO_ITEM_MAP, HERO_SLOTS, normalizeHero, heroBattlePower, heroBattleProfile,
   monsterForLevel, heroBattleChance, battleConfig, heroDateKey, battleDamage, bossCriticalChance, heroBattleWinReward,
@@ -16,6 +16,7 @@ import HeroLoadoutList from '../../components/HeroLoadoutList.jsx';
 import HeroBattleArena from '../../components/HeroBattleArena.jsx';
 import MonsterVisual from '../../components/MonsterVisual.jsx';
 import VictoryFireworks from '../../components/VictoryFireworks.jsx';
+import Icon from '../../components/Icon.jsx';
 
 export default function HeroPage() {
   const { klass, student } = useOutletContext();
@@ -84,7 +85,7 @@ export default function HeroPage() {
         if (cost > 0) update.cash = Math.round((cash - cost) * 100) / 100;
         tx.update(studentRef, update);
       });
-      setMsg({ type: 'ok', text: previewCost > 0 ? `✏️ 용사 이름을 바꿨어요. ${fmt(previewCost)}${klass.currency}를 사용했어요.` : '✏️ 첫 용사 이름 변경은 무료예요!' });
+      setMsg({ type: 'ok', text: previewCost > 0 ? `용사 이름을 바꿨어요. ${fmt(previewCost)}${klass.currency}를 사용했어요.` : '첫 용사 이름 변경은 무료예요!' });
     } catch (e) {
       setMsg({ type: 'err', text: e.message });
     } finally {
@@ -145,8 +146,8 @@ export default function HeroPage() {
       setMsg({
         type: result.success ? 'ok' : 'err',
         text: result.success
-          ? `✨ ${enhancementItem.name} +${result.targetLevel}강 성공! 현재 +${result.nextLevel}강 · 누적 가치 ${fmt(result.invested)}${klass.currency}`
-          : `💥 +${result.targetLevel}강 실패했어요. 사용한 ${fmt(result.cost)}${klass.currency}는 아이템 가치에 누적됐어요.`,
+          ? `${enhancementItem.name} +${result.targetLevel}강 성공! 현재 +${result.nextLevel}강 · 누적 가치 ${fmt(result.invested)}${klass.currency}`
+          : `+${result.targetLevel}강 실패했어요. 사용한 ${fmt(result.cost)}${klass.currency}는 아이템 가치에 누적됐어요.`,
       });
     } catch (e) {
       setMsg({ type: 'err', text: e.message });
@@ -175,7 +176,7 @@ export default function HeroPage() {
       let battleResult;
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data();
-        const settings = battleConfig((await tx.get(classRef)).data() || klass);
+        const settings = battleConfig((await getDoc(classRef)).data() || klass);
         const current = normalizeHero(s.rpg);
         const level = current.clearedLevel + 1;
         if (level > 100) throw new Error('이미 100단계까지 모두 정복했어요!');
@@ -259,12 +260,12 @@ export default function HeroPage() {
         ? ` 추가 도전 비용 ${fmt(battleResult.extraCost)}${klass.currency}를 냈어요.`
         : '';
       setMsg(battleResult.won
-        ? { type: 'ok', text: `🎉 ${battleResult.monster.name}을(를) 물리쳤어요! ${fmt(battleResult.reward)}${klass.currency}를 받았어요.${costText} (${battleResult.attempt}/${battleResult.limit}회)` }
-        : { type: 'err', text: `💥 아쉽게 졌어요. 승리 확률은 ${Math.round(battleResult.chance * 100)}%였어요. ${battleResult.reward > 0 ? `${fmt(battleResult.reward)}${klass.currency}를 받았어요.` : '패배 보상은 0이에요.'}${costText} (${battleResult.attempt}/${battleResult.limit}회)` });
+        ? { type: 'ok', text: `${battleResult.monster.name}을(를) 물리쳤어요! ${fmt(battleResult.reward)}${klass.currency}를 받았어요.${costText} (${battleResult.attempt}/${battleResult.limit}회)` }
+        : { type: 'err', text: `아쉽게 졌어요. 승리 확률은 ${Math.round(battleResult.chance * 100)}%였어요. ${battleResult.reward > 0 ? `${fmt(battleResult.reward)}${klass.currency}를 받았어요.` : '패배 보상은 0이에요.'}${costText} (${battleResult.attempt}/${battleResult.limit}회)` });
       if (battleResult.won && battleResult.monster.boss) {
         setMsg({
           type: 'ok',
-          text: '💥 ' + battleResult.monster.name + '에게 ' + fmt(battleResult.damage) + ' 데미지' +
+          text: '' + battleResult.monster.name + '에게 ' + fmt(battleResult.damage) + ' 데미지' +
             (battleResult.critical ? ` (크리티컬 ${(battleResult.criticalMultiplier || bossCriticalMultiplier(hero)).toFixed(2).replace(/\.00$/, '')}배!)` : '') + '! ' +
             (battleResult.bossDefeated ? '보스를 쓰러뜨렸어요!' : '아직 보스 HP가 남았어요.') +
             ' 보상 ' + fmt(battleResult.reward) + klass.currency +
@@ -285,11 +286,11 @@ export default function HeroPage() {
       <VictoryFireworks active={fireworks} />
       <div className="flex items-center gap-3 flex-wrap">
         <div>
-          <h2 className="text-2xl text-indigo-600">⚔️ 용사키우기</h2>
+          <h2 className="text-2xl">용사키우기</h2>
           <p className="text-sm text-gray-400">장비를 돈으로 사고 전투력으로 100단계 몬스터에 도전해요.</p>
         </div>
-        <Link to="/student/hero/shop" className="ml-auto rounded-2xl px-4 py-2 bg-amber-400 hover:bg-amber-500 text-white shadow">
-          🛒 용사 상점
+        <Link to="/student/hero/shop" className="ml-auto rounded-2xl px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white shadow">
+          용사 상점
         </Link>
       </div>
 
@@ -306,7 +307,7 @@ export default function HeroPage() {
             onClick={() => hero.character && setEnhancementItemId(hero.character)}
             title={hero.character ? '캐릭터를 눌러 강화' : undefined}
           >
-            {hero.character ? <HeroCardVisual hero={hero} size="min(360px, calc(100vw - 5rem))" animated /> : <div className="flex h-[300px] w-[300px] items-center justify-center rounded-2xl bg-white/15 text-7xl">❔</div>}
+            {hero.character ? <HeroCardVisual hero={hero} size="min(360px, calc(100vw - 5rem))" animated /> : <div className="flex h-[300px] w-[300px] items-center justify-center rounded-2xl bg-white/15"><Icon name="help" size={72} /></div>}
           </div>
           {hero.character ? (
             <>
@@ -316,7 +317,7 @@ export default function HeroPage() {
                 className="text-xl font-semibold hover:text-amber-200 disabled:opacity-60"
                 title="클릭해서 용사 이름 바꾸기"
               >
-                {heroDisplayName(hero)} ✏️
+                {heroDisplayName(hero)}
               </button>
               <div className="text-xs text-white/60">{HERO_ITEM_MAP[hero.character]?.name} · 이름 변경 1회 무료, 이후 {fmt(1000)}{klass.currency}</div>
             </>
@@ -324,7 +325,7 @@ export default function HeroPage() {
           <div className="text-white/70 text-sm mt-1">카드 전투력</div>
           <div className="text-5xl font-bold tabular-nums">{fmt(power)}</div>
           <div className="hero-profile-effects mt-3" aria-label="장착 장비 효과">
-            <div className="hero-profile-effect-title">EQUIPMENT SYNERGY</div>
+            <div className="hero-profile-effect-title">장비 효과</div>
             <div className="hero-profile-effect-grid">
               <span><small>공명 전투력</small><b>+{battleProfile.powerBonus}%</b></span>
               <span><small>승률 보너스</small><b>+{battleProfile.chanceBonus}%</b></span>
@@ -338,7 +339,7 @@ export default function HeroPage() {
 
         <div className="hero-loadout-panel bg-white rounded-3xl shadow p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="text-lg text-gray-600">🧰 장착 장비</h3>
+            <h3 className="text-lg text-gray-600">장착 장비</h3>
             <span className="hero-loadout-count">{HERO_SLOTS.filter(([slot]) => hero.equipment[slot]).length}/6 슬롯</span>
           </div>
           <HeroLoadoutList hero={hero} onSelect={setEnhancementItemId} />
@@ -383,7 +384,7 @@ export default function HeroPage() {
               disabled={busy || !hero.character}
               className="ml-auto rounded-2xl px-5 py-3 bg-rose-500 hover:bg-rose-600 disabled:bg-gray-300 text-white shadow font-bold"
             >
-              {busy ? '전투 중...' : usedToday >= config.limit ? `⚔️ 추가 도전 (${extraCostPreview}${klass.currency})` : '⚔️ 전투 시작'}
+              {busy ? '전투 중...' : usedToday >= config.limit ? `추가 도전 (${extraCostPreview}${klass.currency})` : '전투 시작'}
             </button>
           </div>
           {!hero.character && <p className="text-sm text-rose-500 mt-4">상점에서 캐릭터를 먼저 구매해야 전투할 수 있어요.</p>}
@@ -395,7 +396,7 @@ export default function HeroPage() {
           </div>
         </div>
       ) : (
-        <div className="bg-amber-50 text-amber-700 rounded-3xl shadow p-6 text-center">🏆 100단계 정복 완료! 진정한 경제 용사예요.</div>
+        <div className="bg-amber-50 text-amber-700 rounded-3xl shadow p-6 text-center">100단계 정복 완료! 진정한 경제 용사예요.</div>
       )}
 
       {hero.lastBattle && (
@@ -410,13 +411,13 @@ export default function HeroPage() {
             <div className="flex items-center gap-3">
               <HeroItemVisual item={enhancementItem} size={72} />
               <div>
-                <h3 className="text-xl font-bold text-indigo-700">{enhancementItem.name} 강화</h3>
+                <h3 className="text-xl font-bold">{enhancementItem.name} 강화</h3>
                 <p className="text-sm text-gray-500">현재 +{enhancement.level}강 · 누적 투자 {fmt(enhancement.invested)}{klass.currency}</p>
               </div>
             </div>
             <div className="rounded-2xl bg-indigo-50 p-3 text-sm text-indigo-700">
               <div>아이템 가치: <b>{fmt(itemPrice(enhancementItem.price, klass) + enhancement.invested)}{klass.currency}</b></div>
-              <div>환불 예상액: <b>{fmt(Math.floor((itemPrice(enhancementItem.price, klass) + enhancement.invested) * 0.5))}{klass.currency}</b></div>
+              <div>환불 예상액: <b>{fmt(Math.floor((refundBase(enhancementItem.price, klass) + enhancement.invested) * 0.5))}{klass.currency}</b></div>
             </div>
             {enhancementTarget <= HERO_ENHANCEMENT_MAX_LEVEL ? (
               <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
@@ -431,7 +432,7 @@ export default function HeroPage() {
             )}
             <div className="flex gap-2">
               {enhancementTarget <= HERO_ENHANCEMENT_MAX_LEVEL && (
-                <button onClick={enhanceItem} disabled={enhancementBusy} className="flex-1 rounded-xl bg-amber-500 py-2 font-bold text-white disabled:bg-gray-300">
+                <button onClick={enhanceItem} disabled={enhancementBusy} className="flex-1 rounded-xl bg-amber-600 py-2 font-bold text-white disabled:bg-gray-300">
                   {enhancementBusy ? '강화 중...' : `+${enhancementTarget}강 도전`}
                 </button>
               )}

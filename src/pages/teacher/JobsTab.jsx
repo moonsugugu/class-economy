@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
   collection, doc, query, orderBy, onSnapshot,
-  addDoc, updateDoc, deleteDoc, writeBatch, arrayUnion, arrayRemove, serverTimestamp,
+  addDoc, updateDoc, runTransaction, writeBatch, arrayUnion, arrayRemove, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import { JOB_PRESETS } from '../../lib/jobs';
 import { isActiveStudent } from '../../lib/studentState';
+import Icon from '../../components/Icon.jsx';
 
 const card = 'bg-white rounded-3xl shadow p-6';
-const input = 'rounded-xl border-2 border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
+const input = 'rounded-xl border border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
 const btn = 'rounded-xl px-4 py-2 text-white shadow transition disabled:opacity-40';
 
 export default function JobsTab({ klass }) {
@@ -37,11 +38,15 @@ export default function JobsTab({ klass }) {
   const add = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) return;
+    const salary = Number(form.salary);
+    const slots = Number(form.slots);
+    if (!Number.isInteger(salary) || salary < 0) return flash('직업 수당은 0 이상의 정수로 입력해 주세요.');
+    if (!Number.isInteger(slots) || slots < 1) return flash('정원은 1명 이상의 정수로 입력해 주세요.');
     await addDoc(collection(db, 'classes', klass.id, 'jobs'), {
       emoji: form.emoji || '💼',
       name: form.name.trim(),
-      salary: Number(form.salary) || 0,
-      slots: Math.max(1, Number(form.slots) || 1),
+      salary,
+      slots,
       desc: form.desc.trim(),
       holders: [], applicants: [],
       createdAt: serverTimestamp(),
@@ -76,7 +81,7 @@ export default function JobsTab({ klass }) {
       });
       await batch.commit();
       setPresetOpen(false);
-      flash(`✅ 직업 예시 ${missing.length}개를 추가했어요!`);
+      flash(`직업 예시 ${missing.length}개를 추가했어요!`);
     } catch (error) {
       flash(`직업 예시를 추가하지 못했어요: ${error.message}`);
     } finally {
@@ -84,26 +89,51 @@ export default function JobsTab({ klass }) {
     }
   };
 
+  const studentRefOf = (sid) => doc(db, 'classes', klass.id, 'students', sid);
+  const NO_JOB = { jobId: null, jobName: null, jobEmoji: null, jobSalary: 0 };
+
   const hire = async (job, sid) => {
-    if ((job.holders || []).length >= job.slots) return flash('정원이 다 찼어요. 정원을 늘리거나 다른 학생을 해고해 주세요.');
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'classes', klass.id, 'jobs', job.id), {
-      holders: arrayUnion(sid), applicants: arrayRemove(sid),
-    });
-    batch.update(doc(db, 'classes', klass.id, 'students', sid), {
-      jobId: job.id, jobName: job.name, jobEmoji: job.emoji, jobSalary: job.salary,
-    });
-    await batch.commit();
-    flash(`🎉 ${nameOf(sid)} 학생을 ${job.name}(으)로 채용했어요!`);
+    try {
+      await runTransaction(db, async (tx) => {
+        const jobRef = doc(db, 'classes', klass.id, 'jobs', job.id);
+        const jobSnap = await tx.get(jobRef);
+        const studentSnap = await tx.get(studentRefOf(sid));
+        if (!jobSnap.exists()) throw new Error('이미 없어진 직업이에요.');
+        if (!studentSnap.exists()) throw new Error('학급에 없는 학생이에요.');
+        const current = jobSnap.data();
+        const holders = current.holders || [];
+        if (!holders.includes(sid) && holders.length >= current.slots) throw new Error('정원이 다 찼어요. 정원을 늘리거나 다른 학생을 해고해 주세요.');
+        const oldJobId = studentSnap.data()?.jobId;
+        if (oldJobId && oldJobId !== job.id) {
+          const oldJob = (await tx.get(doc(db, 'classes', klass.id, 'jobs', oldJobId))).data();
+          if (oldJob?.holders?.includes(sid)) {
+            throw new Error(`${nameOf(sid)} 학생은 이미 ${oldJob.name} 직업이 있어요. 먼저 그 직업에서 내보낸 뒤 채용해 주세요.`);
+          }
+        }
+        tx.update(jobRef, { holders: arrayUnion(sid), applicants: arrayRemove(sid) });
+        tx.update(studentRefOf(sid), {
+          jobId: job.id, jobName: current.name, jobEmoji: current.emoji, jobSalary: current.salary,
+        });
+      });
+      flash(`${nameOf(sid)} 학생을 ${job.name}(으)로 채용했어요!`);
+    } catch (error) {
+      flash(`채용하지 못했어요: ${error.message}`);
+    }
   };
 
   const fire = async (job, sid) => {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'classes', klass.id, 'jobs', job.id), { holders: arrayRemove(sid) });
-    batch.update(doc(db, 'classes', klass.id, 'students', sid), {
-      jobId: null, jobName: null, jobEmoji: null, jobSalary: 0,
-    });
-    await batch.commit();
+    if (!window.confirm(`${nameOf(sid)} 학생을 '${job.name}'에서 해고할까요?\n다음 월급부터 직업 수당 ${fmt(job.salary)}${klass.currency}를 받지 못해요. 이미 받은 월급은 그대로예요.`)) return;
+    try {
+      await runTransaction(db, async (tx) => {
+        const jobRef = doc(db, 'classes', klass.id, 'jobs', job.id);
+        const jobSnap = await tx.get(jobRef);
+        const studentSnap = await tx.get(studentRefOf(sid));
+        if (jobSnap.exists()) tx.update(jobRef, { holders: arrayRemove(sid) });
+        if (studentSnap.data()?.jobId === job.id) tx.update(studentRefOf(sid), NO_JOB);
+      });
+    } catch (error) {
+      flash(`해고하지 못했어요: ${error.message}`);
+    }
   };
 
   const reject = (job, sid) =>
@@ -111,14 +141,19 @@ export default function JobsTab({ klass }) {
 
   const removeJob = async (job) => {
     if (!confirm(`'${job.name}' 직업을 없앨까요? 재직 중인 학생은 무직이 돼요.`)) return;
-    const batch = writeBatch(db);
-    (job.holders || []).forEach((sid) => {
-      batch.update(doc(db, 'classes', klass.id, 'students', sid), {
-        jobId: null, jobName: null, jobEmoji: null, jobSalary: 0,
+    try {
+      await runTransaction(db, async (tx) => {
+        const jobRef = doc(db, 'classes', klass.id, 'jobs', job.id);
+        const holders = (await tx.get(jobRef)).data()?.holders || [];
+        const studentSnaps = await Promise.all(holders.map((sid) => tx.get(studentRefOf(sid))));
+        studentSnaps.forEach((snap) => {
+          if (snap.data()?.jobId === job.id) tx.update(studentRefOf(snap.id), NO_JOB);
+        });
+        tx.delete(jobRef);
       });
-    });
-    batch.delete(doc(db, 'classes', klass.id, 'jobs', job.id));
-    await batch.commit();
+    } catch (error) {
+      flash(`직업을 없애지 못했어요: ${error.message}`);
+    }
   };
 
   if (!jobs) return <div className={card}>불러오는 중...</div>;
@@ -128,8 +163,8 @@ export default function JobsTab({ klass }) {
 
   return (
     <div className="space-y-4">
-      <div className="bg-gradient-to-r from-teal-100 to-emerald-100 rounded-3xl p-5 flex items-center gap-4 flex-wrap">
-        <span className="text-4xl">🧑‍🍳</span>
+      <div className="bg-teal-100 rounded-3xl p-5 flex items-center gap-4 flex-wrap">
+        <Icon name="briefcase" size={34} />
         <div className="flex-1 min-w-40">
           <div className="text-teal-800">1인 1역을 "직업"으로 만들어 보세요</div>
           <div className="text-sm text-teal-700/70">
@@ -138,7 +173,7 @@ export default function JobsTab({ klass }) {
           </div>
         </div>
         <button onClick={() => { setPicked(new Set(JOB_PRESETS.map((_, i) => i))); setPresetOpen(true); }} className={btn + ' bg-teal-500 hover:bg-teal-600'}>
-          📋 직업 예시 담기
+          직업 예시 담기
         </button>
       </div>
 
@@ -185,7 +220,7 @@ export default function JobsTab({ klass }) {
                     수당 {fmt(job.salary)} {klass.currency} · {holders.length}/{job.slots}명
                   </div>
                 </div>
-                <button onClick={() => removeJob(job)} className="text-gray-300 hover:text-rose-500">🗑️</button>
+                <button onClick={() => removeJob(job)} title="삭제" aria-label="삭제" className="text-gray-400 hover:text-rose-600"><Icon name="trash" size={18} /></button>
               </div>
               {job.desc && <p className="text-xs text-gray-400 mb-2">{job.desc}</p>}
 
@@ -202,7 +237,7 @@ export default function JobsTab({ klass }) {
 
               {applicants.length > 0 && (
                 <div className="bg-amber-50 rounded-2xl p-2.5">
-                  <div className="text-xs text-amber-700 mb-1">✋ 지원자 {applicants.length}명</div>
+                  <div className="text-xs text-amber-700 mb-1">지원자 {applicants.length}명</div>
                   <div className="flex flex-wrap gap-1.5">
                     {applicants.map((sid) => (
                       <span key={sid} className="bg-white rounded-xl px-2 py-1 text-sm flex items-center gap-1.5">
@@ -213,7 +248,7 @@ export default function JobsTab({ klass }) {
                           className="text-emerald-600 disabled:text-gray-300"
                           title={full ? '정원이 찼어요' : '채용'}
                         >
-                          ✅
+                          <Icon name="check" size={18} />
                         </button>
                         <button onClick={() => reject(job, sid)} className="text-gray-300 hover:text-rose-500">✕</button>
                       </span>
@@ -222,7 +257,7 @@ export default function JobsTab({ klass }) {
                 </div>
               )}
               {!holders.length && !applicants.length && (
-                <p className="text-xs text-gray-300">아직 지원자가 없어요. 학생 화면 🏛️학급 탭에서 지원할 수 있어요.</p>
+                <p className="text-xs text-gray-300">아직 지원자가 없어요. 학생 화면학급 탭에서 지원할 수 있어요.</p>
               )}
             </div>
           );
@@ -249,10 +284,10 @@ export default function JobsTab({ klass }) {
       {presetOpen && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setPresetOpen(false)}>
           <div className="bg-white rounded-3xl p-6 w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-xl mb-3">📋 직업 예시 고르기 <span className="text-sm text-gray-400">{picked.size}개 선택</span></h3>
+            <h3 className="text-xl mb-3">직업 예시 고르기 <span className="text-sm text-gray-400">{picked.size}개 선택</span></h3>
             <div className="space-y-1.5 mb-4">
               {JOB_PRESETS.map((p, i) => (
-                <label key={i} className={`flex items-center gap-2 rounded-xl px-3 py-2 cursor-pointer border-2 ${picked.has(i) ? 'border-teal-300 bg-teal-50' : 'border-gray-100'}`}>
+                <label key={i} className={`flex items-center gap-2 rounded-xl px-3 py-2 cursor-pointer border ${picked.has(i) ? 'border-teal-300 bg-teal-50' : 'border-gray-100'}`}>
                   <input
                     type="checkbox" checked={picked.has(i)}
                     onChange={() => setPicked((s) => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n; })}

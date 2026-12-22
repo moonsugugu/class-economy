@@ -4,14 +4,19 @@
    숨겨진 캔버스 1개에서 아이템을 하나씩 그려 이미지로 저장(캐시)해요.
    (WebGL 컨텍스트를 1개만 쓰기 때문에 아이템이 많아도 무겁지 않아요)
    ===================================================================== */
-import { createContext, useContext, useEffect, useState } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useThree } from '@react-three/fiber';
+import SafeCanvas from './SafeCanvas.jsx';
 import { FurnitureModel, HAT_MODELS, FACE_MODELS, HAND_MODELS, PET_MODELS } from './models.jsx';
 import { Character } from './Character3D.jsx';
 import { ITEM_MAP } from '../lib/items';
 
 const cache = new Map(); // itemId → dataURL
 const ThumbCtx = createContext(null);
+const MAX_TRIES = 3; // 계속 실패하는 아이템을 끝없이 다시 찍지 않도록 화면을 연 동안 3번까지만 시도해요
+
+// 벽지·바닥은 색 자체가 아이템이라 색상 칩으로 보여줘요 (3D 촬영이 필요 없어요)
+const isColorChip = (item) => item?.slot === 'wall' || item?.slot === 'floor';
 
 /** 슬롯별로 카메라에 예쁘게 담기도록 위치·크기를 맞춰요 */
 function ItemNode({ item }) {
@@ -81,13 +86,15 @@ function Capture({ id, onDone }) {
 export function ThumbProvider({ children }) {
   const [queue, setQueue] = useState([]);
   const [tick, setTick] = useState(0);
+  const fails = useRef(new Map()); // itemId → 실패 횟수
 
   const request = (id) => {
-    if (!id || cache.has(id)) return;
+    if (!id || cache.has(id) || isColorChip(ITEM_MAP[id]) || fails.current.get(id) >= MAX_TRIES) return;
     setQueue((q) => (q.includes(id) ? q : [...q, id]));
   };
   const onDone = (id, url) => {
-    cache.set(id, url);
+    if (url) cache.set(id, url);
+    else fails.current.set(id, (fails.current.get(id) || 0) + 1);
     setQueue((q) => q.filter((x) => x !== id));
     setTick((n) => n + 1);
   };
@@ -97,13 +104,13 @@ export function ThumbProvider({ children }) {
       {children}
       {/* 화면 밖 숨겨진 썸네일 렌더러 */}
       <div style={{ position: 'fixed', left: -9999, top: 0, width: 132, height: 132, pointerEvents: 'none' }}>
-        <Canvas
+        <SafeCanvas
           gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true }}
           frameloop="demand"
           camera={{ position: [1.9, 1.5, 2.2], fov: 38 }}
         >
           <Capture id={queue[0]} onDone={onDone} />
-        </Canvas>
+        </SafeCanvas>
       </div>
     </ThumbCtx.Provider>
   );
@@ -115,8 +122,7 @@ export function ItemThumb({ id, size = 56 }) {
   const item = ITEM_MAP[id];
   useEffect(() => { ctx?.request(id); }, [id, ctx]);
 
-  // 벽지·바닥은 색 자체가 아이템이라 색상 칩으로 보여줘요
-  if (item && (item.slot === 'wall' || item.slot === 'floor')) {
+  if (isColorChip(item)) {
     return (
       <div
         style={{ width: size, height: size, background: item.colors.a }}

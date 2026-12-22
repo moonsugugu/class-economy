@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   collection, doc, query, orderBy, limit as qlimit, onSnapshot,
   addDoc, updateDoc, deleteDoc, getDoc, runTransaction, increment, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
-import { fmt } from '../../lib/util';
+import { fmt, parseAmount } from '../../lib/util';
 import { POLL_PRESETS } from '../../lib/jobs';
 import { TAX_PARTS, TAX_LEDGER_ID, taxRates } from '../../lib/taxes';
+import Icon from '../../components/Icon.jsx';
 
 const card = 'bg-white rounded-3xl shadow p-6';
-const input = 'rounded-xl border-2 border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
+const input = 'rounded-xl border border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
 const btn = 'rounded-xl px-4 py-2 text-white shadow transition disabled:opacity-40';
 
 export default function FundTab({ klass }) {
@@ -20,6 +21,8 @@ export default function FundTab({ klass }) {
   const [msg, setMsg] = useState('');
   const [pendingTax, setPendingTax] = useState({ amount: 0, parts: {} });
   const [settling, setSettling] = useState(false);
+  const [spending, setSpending] = useState(false);
+  const spendLock = useRef(false);
 
   const classRef = doc(db, 'classes', klass.id);
   const ledgerRef = doc(db, 'classes', klass.id, 'taxLedger', TAX_LEDGER_ID);
@@ -81,7 +84,7 @@ export default function FundTab({ klass }) {
       });
       await loadPendingTax();
       flash(settled > 0
-        ? `🏛️ 누적 세금 ${fmt(settled)}${klass.currency}를 공동기금에 반영했어요.`
+        ? `누적 세금 ${fmt(settled)}${klass.currency}를 공동기금에 반영했어요.`
         : '새로 계산할 누적 세금이 없어요.');
     } catch (e) {
       flash(`세금 정산에 실패했어요: ${e.message}`);
@@ -91,15 +94,30 @@ export default function FundTab({ klass }) {
   };
 
   const useFund = async () => {
-    const amt = Math.floor(Number(spend.amount));
-    if (!amt || amt < 1) return flash('사용할 금액을 입력해 주세요.');
-    if (amt > fund) return flash('공동기금이 부족해요!');
-    await updateDoc(classRef, { fund: increment(-amt) });
-    await addDoc(collection(db, 'classes', klass.id, 'fundLog'), {
-      type: 'spend', amount: amt, memo: spend.memo.trim() || '학급 공동 물품', at: Date.now(), createdAt: serverTimestamp(),
-    });
-    setSpend({ amount: '', memo: '' });
-    flash(`💸 공동기금에서 ${fmt(amt)}${klass.currency}를 사용했어요.`);
+    if (spendLock.current) return;
+    const amt = parseAmount(spend.amount);
+    if (amt === null) return flash('사용할 금액을 1 이상의 정수로 입력해 주세요.');
+    spendLock.current = true;
+    setSpending(true);
+    try {
+      const logRef = doc(collection(db, 'classes', klass.id, 'fundLog'));
+      await runTransaction(db, async (tx) => {
+        const classSnap = await tx.get(classRef);
+        if (!classSnap.exists()) throw new Error('학급을 찾지 못했어요.');
+        if (amt > (Number(classSnap.data()?.fund) || 0)) throw new Error('공동기금이 부족해요!');
+        tx.update(classRef, { fund: increment(-amt) });
+        tx.set(logRef, {
+          type: 'spend', amount: amt, memo: spend.memo.trim() || '학급 공동 물품', at: Date.now(), createdAt: serverTimestamp(),
+        });
+      });
+      setSpend({ amount: '', memo: '' });
+      flash(`공동기금에서 ${fmt(amt)}${klass.currency}를 사용했어요.`);
+    } catch (e) {
+      flash(`공동기금 사용 기록 실패: ${e.message}`);
+    } finally {
+      spendLock.current = false;
+      setSpending(false);
+    }
   };
 
   const createPoll = async (preset) => {
@@ -112,7 +130,7 @@ export default function FundTab({ klass }) {
       title, options: opts, votes: {}, status: 'open', at: Date.now(), createdAt: serverTimestamp(),
     });
     setPoll({ title: '', options: ['', '', ''] });
-    flash('🗳️ 투표를 시작했어요! 학생 화면 🏛️학급 탭에서 참여할 수 있어요.');
+    flash('투표를 시작했어요! 학생 화면학급 탭에서 참여할 수 있어요.');
   };
 
   const closePoll = (p) => updateDoc(doc(db, 'classes', klass.id, 'polls', p.id), { status: 'closed' });
@@ -128,13 +146,12 @@ export default function FundTab({ klass }) {
   return (
     <div className="space-y-4">
       {/* 기금 현황 */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg p-6">
-        <span className="absolute -right-4 -top-4 text-8xl opacity-20 select-none">🏛️</span>
+      <div className="relative overflow-hidden rounded-3xl bg-emerald-700 text-white shadow-lg p-6">
         <div className="relative">
           <div className="text-white/80">우리 학급 공동기금</div>
           <div className="text-4xl tabular-nums">{fmt(fund)} <span className="text-lg">{klass.currency}</span></div>
           <div className="text-sm text-white/70 mt-1">
-            💸 거래 때마다 세금이 미정산 원장에 누적되고, 아래 버튼을 눌렀을 때 공동기금에 반영돼요
+            거래 때마다 세금이 미정산 원장에 누적되고, 아래 버튼을 눌렀을 때 공동기금에 반영돼요
           </div>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {TAX_PARTS.map(({ key, label }) => (
@@ -153,7 +170,7 @@ export default function FundTab({ klass }) {
               disabled={settling}
               className="rounded-xl bg-white px-4 py-2 text-sm font-bold text-emerald-700 shadow disabled:opacity-50"
             >
-              {settling ? '계산 중...' : '🧮 누적 세금 계산·반영'}
+              {settling ? '계산 중...' : '누적 세금 계산·반영'}
             </button>
           </div>
         </div>
@@ -163,7 +180,7 @@ export default function FundTab({ klass }) {
 
       {/* 기금 사용 */}
       <div className={card}>
-        <h3 className="text-xl mb-3">💸 공동기금 사용하기</h3>
+        <h3 className="text-xl mb-3">공동기금 사용하기</h3>
         <div className="flex items-end gap-2 flex-wrap">
           <div>
             <label className="text-xs text-gray-400 block">금액</label>
@@ -173,7 +190,7 @@ export default function FundTab({ klass }) {
             <label className="text-xs text-gray-400 block">어디에 썼나요?</label>
             <input value={spend.memo} onChange={(e) => setSpend({ ...spend, memo: e.target.value })} placeholder="예: 학급 보드게임 구입" className={input + ' w-full'} />
           </div>
-          <button onClick={useFund} className={btn + ' bg-emerald-500 hover:bg-emerald-600'}>사용 기록하기</button>
+          <button onClick={useFund} disabled={spending} className={btn + ' bg-emerald-500 hover:bg-emerald-600'}>{spending ? '처리 중...' : '사용 기록하기'}</button>
         </div>
         <p className="text-xs text-gray-400 mt-2">
           실제 물건을 사고 여기에 기록하면, 학생들이 "우리가 낸 세금이 이렇게 쓰였구나"를 볼 수 있어요.
@@ -182,7 +199,7 @@ export default function FundTab({ klass }) {
 
       {/* 투표 만들기 */}
       <div className={card}>
-        <h3 className="text-xl mb-1">🗳️ 학급 투표</h3>
+        <h3 className="text-xl mb-1">학급 투표</h3>
         <p className="text-xs text-gray-400 mb-3">공동기금 사용처나 학급 규칙을 학생들이 직접 정하게 해보세요.</p>
         <div className="flex gap-2 flex-wrap mb-3">
           {POLL_PRESETS.map((p, i) => (
@@ -210,7 +227,7 @@ export default function FundTab({ klass }) {
         </div>
         <div className="flex gap-2">
           <button onClick={() => setPoll({ ...poll, options: [...poll.options, ''] })} className="text-sm text-indigo-500 underline">+ 선택지 추가</button>
-          <button onClick={() => createPoll(null)} className={btn + ' bg-indigo-500 hover:bg-indigo-600 ml-auto'}>🗳️ 투표 시작</button>
+          <button onClick={() => createPoll(null)} className={btn + ' bg-indigo-500 hover:bg-indigo-600 ml-auto'}>투표 시작</button>
         </div>
       </div>
 
@@ -229,9 +246,9 @@ export default function FundTab({ klass }) {
               <span className="text-sm text-gray-400">{total}명 참여</span>
               <div className="ml-auto flex gap-2">
                 {p.status === 'open'
-                  ? <button onClick={() => closePoll(p)} className={btn + ' bg-rose-400 hover:bg-rose-500 text-sm'}>투표 종료</button>
-                  : <button onClick={() => reopenPoll(p)} className={btn + ' bg-indigo-400 hover:bg-indigo-500 text-sm'}>다시 열기</button>}
-                <button onClick={() => removePoll(p)} className="text-gray-300 hover:text-rose-500">🗑️</button>
+                  ? <button onClick={() => closePoll(p)} className={btn + ' bg-rose-600 hover:bg-rose-700 text-sm'}>투표 종료</button>
+                  : <button onClick={() => reopenPoll(p)} className={btn + ' bg-indigo-600 hover:bg-indigo-700 text-sm'}>다시 열기</button>}
+                <button onClick={() => removePoll(p)} title="삭제" aria-label="삭제" className="text-gray-400 hover:text-rose-600"><Icon name="trash" size={18} /></button>
               </div>
             </div>
             <div className="space-y-2">
@@ -243,7 +260,7 @@ export default function FundTab({ klass }) {
                   <div key={o.id}>
                     <div className="flex items-center gap-2 text-sm mb-0.5">
                       <span className="text-lg">{o.emoji}</span>
-                      <span className={win ? 'text-indigo-700 font-bold' : ''}>{o.text}{win && ' 👑'}</span>
+                      <span className={win ? 'text-indigo-700 font-bold' : ''}>{o.text}{win && ''}</span>
                       <span className="ml-auto tabular-nums text-gray-500">{n}표 ({pct.toFixed(0)}%)</span>
                     </div>
                     <div className="h-3 bg-gray-100 rounded-full overflow-hidden">
@@ -259,7 +276,7 @@ export default function FundTab({ klass }) {
 
       {/* 기금 내역 */}
       <div className={card}>
-        <h3 className="text-xl mb-3">📜 공동기금 내역</h3>
+        <h3 className="text-xl mb-3">공동기금 내역</h3>
         {!logs.length ? (
           <p className="text-gray-400 text-center py-6">아직 내역이 없어요. 월급을 지급하면 세금이 모이기 시작해요!</p>
         ) : (

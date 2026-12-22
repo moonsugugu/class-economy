@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { OrbitControls } from '@react-three/drei';
+import { Color, Float32BufferAttribute, PlaneGeometry } from 'three';
+import SafeCanvas from './SafeCanvas.jsx';
 import { B, Sp, Cy, Co } from './prims.jsx';
 import { FurnitureModel, PET_MODELS, FLYING_PETS } from './models.jsx';
 import { Walker, Wanderer, Character } from './Character3D.jsx';
@@ -19,6 +20,32 @@ const WIDE_PALETTES = {
   cafe: { wall: '#5a3d63', floors: ['#4f335d', '#704260'] },
 };
 
+// 진짜 광원은 이만큼만 켜요. 나머지 조명은 모델의 발광 색으로만 보입니다.
+const MAX_POINT_LIGHTS = 4;
+
+/* 두 색이 번갈아 나오는 바닥 — 칸마다 판을 따로 그리지 않고 색을 입힌 판 하나로 그려요 */
+function FloorTiles({ cols, rows, colors: [fa, fb], roughness }) {
+  const geometry = useMemo(() => {
+    const plane = new PlaneGeometry(cols, rows, cols, rows);
+    const tiles = plane.toNonIndexed(); // 칸마다 꼭짓점 6개, 뒷줄 왼쪽 칸부터 차례로
+    plane.dispose();
+    const a = new Color(fa).toArray(), b = new Color(fb).toArray();
+    const rgb = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        for (let v = 0; v < 6; v++) rgb.push(...((r + c) % 2 ? a : b));
+      }
+    }
+    return tiles.setAttribute('color', new Float32BufferAttribute(rgb, 3));
+  }, [cols, rows, fa, fb]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh rotation-x={-Math.PI / 2} geometry={geometry} receiveShadow>
+      <meshStandardMaterial vertexColors roughness={roughness} />
+    </mesh>
+  );
+}
+
 function Shell({ wall, floors, cols = COLS, rows = ROWS, wide = false }) {
   const cx = (c) => c - cols / 2;
   const cz = (r) => r - rows / 2;
@@ -26,15 +53,7 @@ function Shell({ wall, floors, cols = COLS, rows = ROWS, wide = false }) {
   return (
     <group>
       {/* 바닥 타일 */}
-      {Array.from({ length: rows * cols }, (_, i) => {
-        const r = Math.floor(i / cols), c = i % cols;
-        return (
-          <mesh key={i} rotation-x={-Math.PI / 2} position={[cx(c) + 0.5, 0, cz(r) + 0.5]} receiveShadow>
-            <planeGeometry args={[1, 1]} />
-            <meshStandardMaterial color={(r + c) % 2 ? fa : fb} roughness={0.85} />
-          </mesh>
-        );
-      })}
+      <FloorTiles cols={cols} rows={rows} colors={[fa, fb]} roughness={0.85} />
       {/* 뒷벽 + 왼벽 */}
       <B p={[0, 1.5, cz(0) - 0.1]} s={[cols + 0.4, 3, 0.2]} c={wall} />
       <B p={[cx(0) - 0.1, 1.5, 0]} s={[0.2, 3, rows + 0.4]} c={wall} />
@@ -84,15 +103,7 @@ function GardenShell({ cols = COLS, rows = ROWS, floorColors = GARDEN_FLOOR, wid
   return (
     <group>
       {/* 잔디 타일 */}
-      {Array.from({ length: rows * cols }, (_, i) => {
-        const r = Math.floor(i / cols), c = i % cols;
-        return (
-          <mesh key={i} rotation-x={-Math.PI / 2} position={[cx(c) + 0.5, 0, cz(r) + 0.5]} receiveShadow>
-            <planeGeometry args={[1, 1]} />
-            <meshStandardMaterial color={(r + c) % 2 ? fa : fb} roughness={0.95} />
-          </mesh>
-        );
-      })}
+      <FloorTiles cols={cols} rows={rows} colors={[fa, fb]} roughness={0.95} />
       {/* 흙 테두리 */}
       <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0]} receiveShadow>
         <planeGeometry args={[cols + 1.6, rows + 1.6]} />
@@ -119,7 +130,7 @@ function GardenShell({ cols = COLS, rows = ROWS, floorColors = GARDEN_FLOOR, wid
   );
 }
 
-/* 🏫 교실 — 앞 칠판·마루·창가·천장 형광등이 있는 진짜 교실 */
+/* 교실 — 앞 칠판·마루·창가·천장 형광등이 있는 진짜 교실 */
 function ClassShell({ cols = COLS, rows = ROWS, floorColors = CLASS_FLOOR, wide = false }) {
   const cx = (c) => c - cols / 2;
   const cz = (r) => r - rows / 2;
@@ -185,7 +196,7 @@ function ClassShell({ cols = COLS, rows = ROWS, floorColors = CLASS_FLOOR, wide 
   );
 }
 
-/* ☕ 카페 — 벽돌 벽, 어두운 원목 바닥, 펜던트 조명 */
+/* 카페 — 벽돌 벽, 어두운 원목 바닥, 펜던트 조명 */
 function CafeShell({ cols = COLS, rows = ROWS, floorColors = CAFE_FLOOR, wide = false }) {
   const cx = (c) => c - cols / 2;
   const cz = (r) => r - rows / 2;
@@ -194,15 +205,7 @@ function CafeShell({ cols = COLS, rows = ROWS, floorColors = CAFE_FLOOR, wide = 
   return (
     <group>
       {/* 원목 바닥 (헤링본 느낌) */}
-      {Array.from({ length: rows * cols }, (_, i) => {
-        const r = Math.floor(i / cols), c = i % cols;
-        return (
-          <mesh key={i} rotation-x={-Math.PI / 2} position={[cx(c) + 0.5, 0, cz(r) + 0.5]} receiveShadow>
-            <planeGeometry args={[1, 1]} />
-            <meshStandardMaterial color={(r + c) % 2 ? fa : fb} roughness={0.6} />
-          </mesh>
-        );
-      })}
+      <FloorTiles cols={cols} rows={rows} colors={[fa, fb]} roughness={0.6} />
       {/* 벽돌 뒷벽 */}
       <B p={[0, 1.7, cz(0) - 0.12]} s={[cols + 0.4, 3.4, 0.24]} c={backWall} />
       {Array.from({ length: 11 }, (_, row) =>
@@ -266,6 +269,16 @@ export default function RoomScene({
 }) {
   const targetRef = useRef([0.5, 1]);
   const [hover, setHover] = useState(null); // 배치 미리보기 셀
+  const downCellRef = useRef(null); // 누르기 시작한 셀
+  const boxRef = useRef(null);
+  const [onScreen, setOnScreen] = useState(true);
+
+  // 스크롤해서 안 보이는 동안에는 계속 그리지 않아요
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting));
+    observer.observe(boxRef.current);
+    return () => observer.disconnect();
+  }, []);
 
   const wide = isWideSpace(mode);
   const cols = wide ? COLS * 2 : COLS;
@@ -287,11 +300,20 @@ export default function RoomScene({
 
   const placingItem = placing ? ITEM_MAP[placing] : null;
 
-  const clickFloor = (r, c) => (e) => {
+  // 바닥 판에서 누른 자리 → 셀 "r-c"
+  const cellAt = ({ x, z }) => {
+    const r = Math.min(rows - 1, Math.max(0, Math.floor(z + rows / 2)));
+    const c = Math.min(cols - 1, Math.max(0, Math.floor(x + cols / 2)));
+    return `${r}-${c}`;
+  };
+
+  const clickFloor = (e) => {
     if (e.delta > 4) return; // 드래그(카메라 회전)는 무시
+    const cell = cellAt(e.point);
+    if (cell !== downCellRef.current) return; // 누른 칸과 뗀 칸이 다르면 무시
     e.stopPropagation();
     if (placingItem) {
-      onPlace?.(`${r}-${c}`);
+      onPlace?.(cell);
       setHover(null);
     } else {
       targetRef.current = [e.point.x, e.point.z];
@@ -314,21 +336,32 @@ export default function RoomScene({
     const [w, d] = footprintOf(item, pl.rot || 0);
     return { key, spec, color: item.colors?.a || '#ffffff', x: cx(c) + w / 2, z: cz(r) + d / 2 };
   }).filter(Boolean);
+  // 빛이 멀리 닿는 조명부터 진짜 광원으로 켜요
+  const pointLights = [...lights].sort((a, b) => b.spec.d - a.spec.d).slice(0, MAX_POINT_LIGHTS);
 
   return (
     <div
+      ref={boxRef}
       style={{ height, ...spaceBackdropStyle(baseMode, wide) }}
       className={`room-scene room-scene-${baseMode}${wide ? ' room-scene-wide' : ''} overflow-hidden touch-none`}
     >
-      <Canvas
+      <SafeCanvas
         shadows
+        dpr={[1, 1.5]}
+        // demand: 가만히 있으면 멈추고, 꾸미기가 바뀔 때만 한 번 그려서 인증샷이 옛 모습으로 남지 않아요
+        frameloop={onScreen ? 'always' : 'demand'}
+        fallback={
+          <div className="flex h-full items-center justify-center bg-white/80 p-6 text-center text-gray-600">
+            이 기기에서는 3D 화면을 볼 수 없어요.
+          </div>
+        }
         camera={{ position: wide ? [12.5, 12.5, 16.5] : [6.5, 6.5, 8.5], fov: wide ? 47 : 42 }}
         gl={{ preserveDrawingBuffer: true, antialias: true }}
         onCreated={({ gl }) => { if (glRef) glRef.current = gl; }}
       >
         {/* 조명을 놓으면 주변이 살짝 어두워져서 불빛이 잘 보여요 */}
         <ambientLight intensity={lights.length ? 0.5 : 0.75} />
-        {lights.map((l) => (
+        {pointLights.map((l) => (
           <pointLight
             key={l.key}
             position={[l.x, l.spec.y, l.z]}
@@ -355,22 +388,17 @@ export default function RoomScene({
           : <Shell wall={wall} floors={floors} cols={cols} rows={rows} wide={wide} />}
 
         {/* 바닥 클릭/호버 레이어 */}
-        {Array.from({ length: rows * cols }, (_, i) => {
-          const r = Math.floor(i / cols), c = i % cols;
-          return (
-            <mesh
-              key={`h${i}`}
-              rotation-x={-Math.PI / 2}
-              position={[cx(c) + 0.5, 0.01, cz(r) + 0.5]}
-              onClick={clickFloor(r, c)}
-              onPointerMove={placingItem ? (e) => { e.stopPropagation(); setHover(`${r}-${c}`); } : undefined}
-              onPointerOut={placingItem ? () => setHover((h) => (h === `${r}-${c}` ? null : h)) : undefined}
-            >
-              <planeGeometry args={[1, 1]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-            </mesh>
-          );
-        })}
+        <mesh
+          rotation-x={-Math.PI / 2}
+          position={[0, 0.01, 0]}
+          onPointerDown={(e) => { downCellRef.current = cellAt(e.point); }}
+          onClick={clickFloor}
+          onPointerMove={placingItem ? (e) => { e.stopPropagation(); setHover(cellAt(e.point)); } : undefined}
+          onPointerOut={placingItem ? () => setHover(null) : undefined}
+        >
+          <planeGeometry args={[cols, rows]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
 
         {/* 배치 미리보기 */}
         {placingItem && hover && (() => {
@@ -419,7 +447,7 @@ export default function RoomScene({
         {/* 내 캐릭터 */}
         <Walker avatar={avatar} targetRef={targetRef} />
 
-        {/* 👫🐾 내가 산 친구들과 애완동물 — 스스로 돌아다녀요 */}
+        {/* 내가 산 친구들과 애완동물 — 스스로 돌아다녀요 */}
         {companions.map((c, i) => {
           if (c.slot === 'friend') {
             return (
@@ -446,7 +474,7 @@ export default function RoomScene({
           minPolarAngle={0.35}
           target={[0.5, 0.6, 0.5]}
         />
-      </Canvas>
+      </SafeCanvas>
     </div>
   );
 }

@@ -1,7 +1,7 @@
+import { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { isConfigured } from './firebase';
 import Landing from './pages/Landing.jsx';
-import TeacherDashboard from './pages/teacher/TeacherDashboard.jsx';
 import StudentLayout from './pages/student/StudentLayout.jsx';
 import MyPage from './pages/student/MyPage.jsx';
 import ShopPage from './pages/student/ShopPage.jsx';
@@ -10,22 +10,20 @@ import StocksPage from './pages/student/StocksPage.jsx';
 import SeatsPage from './pages/student/SeatsPage.jsx';
 import ReportPage from './pages/student/ReportPage.jsx';
 import ClassPage from './pages/student/ClassPage.jsx';
-import VisitPage from './pages/student/VisitPage.jsx';
-import RoomPage from './pages/student/RoomPage.jsx';
-import HeroPage from './pages/student/HeroPage.jsx';
-import HeroShopPage from './pages/student/HeroShopPage.jsx';
-import HeroDuelPage from './pages/student/HeroDuelPage.jsx';
-import BossRaidPage from './pages/student/BossRaidPage.jsx';
 import MissionsPage from './pages/student/MissionsPage.jsx';
 import PaymentRequestPage from './pages/student/PaymentRequestPage.jsx';
 import LotteryPage from './pages/student/LotteryPage.jsx';
-import DemoRoom from './pages/DemoRoom.jsx';
+import {
+  TeacherDashboard, RoomPage, VisitPage, HeroPage, HeroShopPage, HeroDuelPage, BossRaidPage, DemoRoom,
+} from './lazyPages.js';
+
+const Loading = () => <div className="py-20 text-center text-gray-400">불러오는 중...</div>;
 
 function SetupGuide() {
   return (
     <div className="min-h-screen flex items-center justify-center p-6">
       <div className="bg-white rounded-3xl shadow-xl p-8 max-w-xl w-full space-y-4">
-        <h1 className="text-3xl text-amber-600">🛠️ Firebase 설정이 필요해요</h1>
+        <h1 className="text-3xl">Firebase 설정이 필요해요</h1>
         <p className="text-gray-600">
           아직 Firebase 연결 정보가 없어서 앱을 시작할 수 없어요. 아래 순서대로 설정해 주세요.
         </p>
@@ -53,6 +51,7 @@ function SetupGuide() {
 export default function App() {
   if (!isConfigured) return <SetupGuide />;
   return (
+    <Suspense fallback={<Loading />}>
     <Routes>
       <Route path="/" element={<Landing />} />
       <Route path="/teacher" element={<TeacherDashboard />} />
@@ -77,5 +76,6 @@ export default function App() {
       <Route path="/demo" element={<DemoRoom />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }

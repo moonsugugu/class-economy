@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { doc, updateDoc, runTransaction, increment, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, runTransaction, increment, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import {
@@ -10,29 +10,30 @@ import {
 } from '../../lib/items';
 import RoomScene from '../../three/RoomScene.jsx';
 import { ThumbProvider, ItemThumb } from '../../three/Thumbs.jsx';
-import { itemPrice, pricePolicyLabel } from '../../lib/pricing';
+import { itemPrice, pricePolicyLabel, refundBase } from '../../lib/pricing';
 import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
 import {
   SPACE_TABS, SPACE_UNLOCK_PRICE, spaceConfig, isSpaceUnlocked,
 } from '../../lib/spaces';
 import { spaceBackdropFor } from '../../lib/spaceBackdrops';
+import Icon from '../../components/Icon.jsx';
 
-const SPACES = SPACE_TABS.map(({ id, icon, label }) => [id, `${icon} ${label}`]);
+const SPACES = SPACE_TABS.map(({ id, label }) => [id, label]);
 const SPACE_KEYS = SPACE_TABS.map(({ id }) => id);
 
 // 상점 분류 → 아이템 슬롯
 const CATS = [
-  ['char', '🐰 캐릭터', ['char']],
-  ['friend', '👫 친구', ['friend']],
-  ['pet', '🐾 애완동물', ['pet']],
-  ['deco', '👑 꾸미기', ['hat', 'face', 'acc']],
-  ['room', '🛋️ 가구', ['room']],
-  ['garden', '🌳 정원', ['garden']],
-  ['class', '🏫 교실', ['class']],
-  ['cafe', '☕ 카페', ['cafe']],
-  ['light', '💡 조명', ['light']],
-  ['skin', '🎨 벽지·바닥', ['wall', 'floor']],
-  ['set', '🎁 세트', null],
+  ['char', '캐릭터', ['char']],
+  ['friend', '친구', ['friend']],
+  ['pet', '애완동물', ['pet']],
+  ['deco', '꾸미기', ['hat', 'face', 'acc']],
+  ['room', '가구', ['room']],
+  ['garden', '정원', ['garden']],
+  ['class', '교실', ['class']],
+  ['cafe', '카페', ['cafe']],
+  ['light', '조명', ['light']],
+  ['skin', '벽지·바닥', ['wall', 'floor']],
+  ['set', '세트', null],
 ];
 
 const MAX_WALKING = 8; // 한 번에 데리고 다닐 수 있는 수
@@ -132,7 +133,7 @@ function RoomInner({ klass, student }) {
     try {
       await runTransaction(db, async (tx) => {
         const studentSnap = await tx.get(studentRef);
-        const classSnap = await tx.get(classRef);
+        const classSnap = await getDoc(classRef);
         const current = studentSnap.data() || {};
         const settings = { ...klass, ...(classSnap.data() || {}) };
         if (isSpaceUnlocked(current, entry.id)) throw new Error('이미 열려 있는 공간이에요.');
@@ -155,7 +156,7 @@ function RoomInner({ klass, student }) {
       setSpace(entry.id);
       setPlacing(null);
       setSelected(null);
-      flash('ok', `🔓 ${entry.label}을(를) 열었어요! 이제 ${fmt(previewTotal)}${klass.currency}가 사용됐어요.`);
+      flash('ok', `${entry.label}을(를) 열었어요! 이제 ${fmt(previewTotal)}${klass.currency}가 사용됐어요.`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -177,7 +178,7 @@ function RoomInner({ klass, student }) {
     try {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data();
-        const settings = { ...klass, ...((await tx.get(classRef)).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const currentPrice = itemPrice(item.price, settings);
         const tax = taxForPart(currentPrice, settings, 'item').tax;
         const total = currentPrice + tax;
@@ -203,7 +204,7 @@ function RoomInner({ klass, student }) {
           }, { merge: true });
         }
       });
-      flash('ok', `🛍️ '${item.name}' 구매 완료!`);
+      flash('ok', `'${item.name}' 구매 완료!`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -225,7 +226,7 @@ function RoomInner({ klass, student }) {
     try {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data();
-        const settings = { ...klass, ...((await tx.get(classRef)).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const inv = s.inventory || [];
         const stillNeed = set.items.filter((id) => !inv.includes(id) && ITEM_MAP[id]);
         if (!stillNeed.length) throw new Error('이미 다 가지고 있어요!');
@@ -242,7 +243,7 @@ function RoomInner({ klass, student }) {
           }, { merge: true });
         }
       });
-      flash('ok', `🎁 ${set.name} 구매 완료! ${fmt(saved)}${klass.currency} 아꼈어요.`);
+      flash('ok', `${set.name} 구매 완료! ${fmt(saved)}${klass.currency} 아꼈어요.`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -285,20 +286,55 @@ function RoomInner({ klass, student }) {
   };
 
   const rotateSelected = async () => {
-    const pl = activeMap[selected];
-    if (!pl) return;
-    const item = ITEM_MAP[pl.id];
-    const newRot = ((pl.rot || 0) + 1) % 4;
-    if (!canPlaceAt(activeMap, selected, item, newRot, selected, grid.cols, grid.rows)) {
-      flash('err', '회전할 공간이 없어요!');
-      return;
+    if (placementBusyRef.current || !activeMap[selected]) return;
+    placementBusyRef.current = true;
+    setPlacementBusy(true);
+    try {
+      await runTransaction(db, async (tx) => {
+        const currentMap = normalizeRoom((await tx.get(studentRef)).data()?.[space]);
+        const pl = currentMap[selected];
+        if (!pl) throw new Error('이미 회수한 물건이에요.');
+        const newRot = ((pl.rot || 0) + 1) % 4;
+        if (!canPlaceAt(currentMap, selected, ITEM_MAP[pl.id], newRot, selected, grid.cols, grid.rows)) {
+          throw new Error('회전할 공간이 없어요!');
+        }
+        tx.update(studentRef, { [`${space}.${selected}`]: { id: pl.id, rot: newRot } });
+      });
+    } catch (e) {
+      flash('err', e.message);
+    } finally {
+      placementBusyRef.current = false;
+      setPlacementBusy(false);
     }
-    await updateDoc(studentRef, { [`${space}.${selected}`]: { id: pl.id, rot: newRot } });
   };
 
   const pickupSelected = async () => {
-    await updateDoc(studentRef, { [`${space}.${selected}`]: deleteField() });
-    setSelected(null);
+    const picked = activeMap[selected];
+    if (placementBusyRef.current || !picked) return;
+    placementBusyRef.current = true;
+    setPlacementBusy(true);
+    try {
+      await runTransaction(db, async (tx) => {
+        const currentMap = normalizeRoom((await tx.get(studentRef)).data()?.[space]);
+        // 다른 기기에서 이미 회수했거나 다른 물건을 놓은 자리는 건드리지 않아요.
+        if (currentMap[selected]?.id !== picked.id) throw new Error('이미 회수한 물건이에요.');
+        tx.update(studentRef, { [`${space}.${selected}`]: deleteField() });
+      });
+      setSelected(null);
+    } catch (e) {
+      flash('err', e.message);
+    } finally {
+      placementBusyRef.current = false;
+      setPlacementBusy(false);
+    }
+  };
+
+  const saveLook = async (changes) => {
+    try {
+      await updateDoc(studentRef, changes);
+    } catch (e) {
+      flash('err', `저장하지 못했어요. 다시 눌러 주세요. (${e.message})`);
+    }
   };
 
   // 아이템 종류에 맞는 공간으로 자동 전환하며 배치 시작
@@ -316,37 +352,37 @@ function RoomInner({ klass, student }) {
     setSelected(null);
   };
 
-  /* ----- 👫🐾 함께 다니기 켜고 끄기 ----- */
+  /* ----- 함께 다니기 켜고 끄기 ----- */
   const toggleWalking = async (item) => {
     const on = walking.includes(item.id);
     if (!on && walking.length >= MAX_WALKING) {
       return flash('err', `한 번에 ${MAX_WALKING}마리까지만 데리고 다닐 수 있어요!`);
     }
-    await updateDoc(studentRef, { walking: on ? arrayRemove(item.id) : arrayUnion(item.id) });
+    await saveLook({ walking: on ? arrayRemove(item.id) : arrayUnion(item.id) });
   };
 
   /* ----- 아바타 / 스킨 ----- */
-  const equipChar = (base) => updateDoc(studentRef, { 'avatar.base': base });
+  const equipChar = (base) => saveLook({ 'avatar.base': base });
   const equip = (item) =>
-    updateDoc(studentRef, { [`avatar.${item.slot}`]: avatar[item.slot] === item.id ? null : item.id });
+    saveLook({ [`avatar.${item.slot}`]: avatar[item.slot] === item.id ? null : item.id });
   const applySkin = (item) =>
-    updateDoc(studentRef, { [`roomSkin.${item.slot}`]: skin[item.slot] === item.id ? null : item.id });
+    saveLook({ [`roomSkin.${item.slot}`]: skin[item.slot] === item.id ? null : item.id });
 
   const refundItem = async (item) => {
     if (refundBusyRef.current) return;
-    const previewRefund = Math.floor(costOf(item) * 0.5);
-    if (!confirm(`'${item.name}'을(를) 구매가의 50%인 ${fmt(previewRefund)}${klass.currency}에 환불할까요?`)) return;
+    const previewRefund = Math.floor(refundBase(item.price, klass) * 0.5);
+    if (!confirm(`'${item.name}'을(를) 물가 인상분을 뺀 가격의 50%인 ${fmt(previewRefund)}${klass.currency}에 환불할까요?`)) return;
     refundBusyRef.current = true;
     setRefundBusy(`${item.id}:${item.inventoryIndex}`);
     try {
       let refundPrice = previewRefund;
       await runTransaction(db, async (tx) => {
         const studentSnap = await tx.get(studentRef);
-        const classSnap = await tx.get(classRef);
+        const classSnap = await getDoc(classRef);
         const s = studentSnap.data() || {};
         const settings = { ...klass, ...(classSnap.data() || {}) };
         const catalogItem = ITEM_MAP[item.id] || item;
-        refundPrice = Math.floor(itemPrice(catalogItem.price, settings) * 0.5);
+        refundPrice = Math.floor(refundBase(catalogItem.price, settings) * 0.5);
         const inv = [...(s.inventory || [])];
         const inventoryIndex = Number.isInteger(item.inventoryIndex) && inv[item.inventoryIndex] === item.id
           ? item.inventoryIndex
@@ -358,21 +394,25 @@ function RoomInner({ klass, student }) {
           inventory: inv,
         };
 
-        for (const sp of SPACE_KEYS) {
+        // One inventory entry can represent one placement. If older rapid
+        // clicks already created ghost placements, remove the excess too so
+        // a refund can never leave an item that is no longer owned.
+        // 보유 수는 모든 공간이 함께 쓰므로 배치 수도 모든 공간을 합쳐서 세요.
+        const placedKeysIn = (sp) => {
           const map = normalizeRoom(s[sp]);
-          const placedKeys = Object.keys(map).filter((key) => map[key].id === item.id);
-          if (!placedKeys.length) continue;
-          // One inventory entry can represent one placement. If older rapid
-          // clicks already created ghost placements, remove the excess too so
-          // a refund can never leave an item that is no longer owned.
-          const remainingCopies = inv.filter((id) => id === item.id).length;
-          const excess = Math.max(0, placedKeys.length - remainingCopies);
-          if (excess > 0) {
+          return Object.keys(map).filter((key) => map[key].id === item.id);
+        };
+        const placedTotal = SPACE_KEYS.reduce((count, sp) => count + placedKeysIn(sp).length, 0);
+        let excess = Math.max(0, placedTotal - inv.filter((id) => id === item.id).length);
+        for (const sp of SPACE_KEYS) {
+          const removeKeys = placedKeysIn(sp).slice(0, excess);
+          if (removeKeys.length) {
             // 중첩 deleteField에 의존하지 않고 공간 맵 전체를 다시 저장해요.
             // 운영 API가 점 표기법 삭제를 놓쳐도 환불한 물건이 공간에 남지 않습니다.
             const nextMap = { ...(s[sp] && typeof s[sp] === 'object' ? s[sp] : {}) };
-            placedKeys.slice(0, excess).forEach((key) => delete nextMap[key]);
+            removeKeys.forEach((key) => delete nextMap[key]);
             upd[sp] = nextMap;
+            excess -= removeKeys.length;
           }
         }
         if (isCompanion(item.slot)) {
@@ -400,7 +440,7 @@ function RoomInner({ klass, student }) {
       });
       setSelected(null);
       setPlacing(null);
-      flash('ok', `♻️ '${item.name}' 환불 완료! 구매가의 50%를 돌려받았어요.`);
+      flash('ok', `'${item.name}' 환불 완료! ${fmt(refundPrice)}${klass.currency}를 돌려받았어요.`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -434,20 +474,20 @@ function RoomInner({ klass, student }) {
       c.restore();
     }
     c.drawImage(src, 0, 70);
-    const title = SPACES.find(([id]) => id === space)[1].replace(/^\S+\s/, '');
+    const title = SPACES.find(([id]) => id === space)[1];
     c.fillStyle = '#4338ca';
-    c.font = `${Math.round(cv.width / 22)}px Jua, sans-serif`;
+    c.font = `700 ${Math.round(cv.width / 22)}px 'IBM Plex Sans KR', sans-serif`;
     c.textAlign = 'center';
     c.fillText(`${student.name}의 ${title}`, cv.width / 2, 48);
     c.fillStyle = '#94a3b8';
-    c.font = `${Math.round(cv.width / 50)}px Jua, sans-serif`;
+    c.font = `${Math.round(cv.width / 50)}px 'IBM Plex Sans KR', sans-serif`;
     c.textAlign = 'right';
     c.fillText(`${klass.name} · ${new Date().toLocaleDateString('ko-KR')}`, cv.width - 18, cv.height - 16);
     const a = document.createElement('a');
     a.href = cv.toDataURL('image/png');
     a.download = `${student.name}_${title}.png`;
     a.click();
-    flash('ok', '📸 인증샷을 저장했어요!');
+    flash('ok', '인증샷을 저장했어요!');
   };
 
   const owned = (slot) => inventory.flatMap((id, inventoryIndex) => {
@@ -460,14 +500,13 @@ function RoomInner({ klass, student }) {
   });
   const selectedItem = selected && activeMap[selected] ? ITEM_MAP[activeMap[selected].id] : null;
   const myChars = CHAR_ITEMS.filter((c) => inventory.includes(c.id));
-  const spaceLabel = SPACES.find(([id]) => id === space)?.[1] || '🛋️ 내 방';
+  const spaceLabel = SPACES.find(([id]) => id === space)?.[1] || '내 방';
 
   return (
     <div className="room-page space-y-4">
       {/* 상단: 지금 꾸미는 공간 소개 + 한눈에 보는 현황 */}
       <section className={`room-hero room-hero-${activeSpace.baseId}${activeSpace.wide ? ' room-hero-wide' : ''}`}>
         <div className="room-hero-main">
-          <span className="room-hero-kicker">{activeSpace.wide ? 'WIDE SPACE' : 'MY SPACE'}</span>
           <h2 className="room-hero-title">{spaceLabel}</h2>
           <p className="room-hero-desc">{SPACE_DESC[activeSpace.baseId]}{activeSpace.wide ? ' 넓은 공간이라 더 많이 놓을 수 있어요.' : ''}</p>
         </div>
@@ -476,7 +515,7 @@ function RoomInner({ klass, student }) {
           <div className="room-hero-stat"><span>함께 다니는 친구</span><b>{companions.length}<em>/{MAX_WALKING}</em></b></div>
           <div className="room-hero-stat"><span>열린 공간</span><b>{SPACE_TABS.filter((entry) => isSpaceUnlocked(student, entry.id)).length}<em>/{SPACE_TABS.length}</em></b></div>
         </div>
-        <button type="button" onClick={screenshot} className="room-hero-shot">📸 인증샷</button>
+        <button type="button" onClick={screenshot} className="room-hero-shot">인증샷</button>
       </section>
 
       <nav className="room-space-tabs" aria-label="공간 선택">
@@ -493,7 +532,7 @@ function RoomInner({ klass, student }) {
               aria-pressed={space === entry.id}
               className={`room-space-tab${space === entry.id ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}`}
             >
-              <span className="room-space-tab-icon" aria-hidden="true">{unlocked ? entry.icon : '🔒'}</span>
+              {!unlocked && <span className="room-space-tab-icon" aria-hidden="true"><Icon name="lock" size={15} /></span>}
               <span className="room-space-tab-label">{entry.label}</span>
               {!unlocked && <small>{fmt(unlockPrice)}{klass.currency}</small>}
             </button>
@@ -501,7 +540,7 @@ function RoomInner({ klass, student }) {
         })}
       </nav>
       <p className="room-price-note">
-        🏷️ 공간 아이템 물가: {pricePolicyLabel(klass, klass.currency)} · 구매 후 환불은 실제 구매가의 50%예요.
+        공간 아이템 물가: {pricePolicyLabel(klass, klass.currency)} · 환불은 물가 인상분을 뺀 가격의 50%예요.
       </p>
 
       {msg && (
@@ -535,8 +574,8 @@ function RoomInner({ klass, student }) {
         {selectedItem && !placing && (
           <div className="room-stage-toolbar">
             <span className="room-stage-toolbar-name">{selectedItem.name}</span>
-            <button type="button" onClick={rotateSelected} className="room-stage-btn room-stage-btn-rotate">🔄 회전</button>
-            <button type="button" onClick={pickupSelected} className="room-stage-btn room-stage-btn-pickup">📦 회수</button>
+            <button type="button" onClick={rotateSelected} disabled={placementBusy} className="room-stage-btn room-stage-btn-rotate">회전</button>
+            <button type="button" onClick={pickupSelected} disabled={placementBusy} className="room-stage-btn room-stage-btn-pickup">회수</button>
             <button type="button" onClick={() => setSelected(null)} className="room-stage-btn-close" aria-label="선택 해제">✕</button>
           </div>
         )}
@@ -547,7 +586,7 @@ function RoomInner({ klass, student }) {
 
       {/* 탭 */}
       <div className="room-tabs" role="tablist" aria-label="공간 꾸미기 메뉴">
-        {[['inv', '📦 인벤토리'], ['avatar', '🐰 캐릭터'], ['shop', '🛍️ 상점']].map(([id, label]) => (
+        {[['inv', '인벤토리'], ['avatar', '캐릭터'], ['shop', '상점']].map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -564,10 +603,10 @@ function RoomInner({ klass, student }) {
       {/* 인벤토리 */}
       {tab === 'inv' && (
         <div className="room-panel">
-          {/* 👫🐾 함께 다니는 친구·애완동물 */}
+          {/* 함께 다니는 친구·애완동물 */}
           <section className="room-section">
             <div className="room-section-head">
-              <h4>👫🐾 친구 · 애완동물</h4>
+              <h4>친구 · 애완동물</h4>
               <span>눌러서 함께 다니기 켜고 끄기 · {walking.length}/{MAX_WALKING}</span>
             </div>
             {[...owned('friend'), ...owned('pet')].length ? (
@@ -584,17 +623,17 @@ function RoomInner({ klass, student }) {
                     >
                       <ItemThumb id={item.id} size={56} />
                       <span className="room-tile-name">{item.name}</span>
-                      <span className="room-tile-badge">{on ? '🚶 함께 다니는 중' : '집에서 쉬는 중'}</span>
+                      <span className="room-tile-badge">{on ? '함께 다니는 중' : '집에서 쉬는 중'}</span>
                     </button>
                   );
                 })}
               </div>
             ) : (
-              <p className="room-empty">아직 친구가 없어요. 상점의 👫친구 · 🐾애완동물에서 데려오면 내 공간을 돌아다녀요!</p>
+              <p className="room-empty">아직 친구가 없어요. 상점의친구 ·애완동물에서 데려오면 내 공간을 돌아다녀요!</p>
             )}
           </section>
 
-          {[['room', '🛋️ 가구·소품'], ['garden', '🌳 정원'], ['class', '🏫 교실'], ['cafe', '☕ 카페'], ['light', '💡 조명']].map(([slot, label]) => (
+          {[['room', '가구·소품'], ['garden', '정원'], ['class', '교실'], ['cafe', '카페'], ['light', '조명']].map(([slot, label]) => (
             <section key={slot} className="room-section">
               <div className="room-section-head">
                 <h4>{label}</h4>
@@ -618,7 +657,7 @@ function RoomInner({ klass, student }) {
                         <ItemThumb id={item.id} size={56} />
                         <span className="room-tile-name">{item.name}</span>
                         <span className="room-tile-badge">
-                          {placedIn ? `${SPACES.find(([s]) => s === placedIn)[1].slice(0, 3)} · ${placedCount}/${ownedCount}` : `보유 ${ownedCount}개`}
+                          {placedIn ? `${SPACE_TABS.find((entry) => entry.id === placedIn).visitLabel} · ${placedCount}/${ownedCount}` : `보유 ${ownedCount}개`}
                         </span>
                       </button>
                     );
@@ -658,8 +697,8 @@ function RoomInner({ klass, student }) {
           ))}
           <section className="room-section room-section-refund">
             <div className="room-section-head">
-              <h4>♻️ 아이템 환불</h4>
-              <span>모든 내 공간 아이템은 구매가의 50%로 환불할 수 있어요.</span>
+              <h4>아이템 환불</h4>
+              <span>모든 내 공간 아이템은 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요.</span>
             </div>
             {inventoryItems.length ? (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
@@ -668,7 +707,7 @@ function RoomInner({ klass, student }) {
                     <ItemThumb id={item.id} size={40} />
                     <div className="min-w-0 flex-1">
                       <div className="room-refund-name">{item.name}</div>
-                      <div className="room-refund-price">+{fmt(Math.floor(costOf(item) * 0.5))} {klass.currency}</div>
+                      <div className="room-refund-price">+{fmt(Math.floor(refundBase(item.price, klass) * 0.5))} {klass.currency}</div>
                       <button type="button" onClick={() => refundItem(item)} disabled={Boolean(refundBusy)} className="room-refund-btn">
                         {refundBusy === `${item.id}:${item.inventoryIndex}` ? '처리 중...' : '환불하기'}
                       </button>
@@ -709,7 +748,7 @@ function RoomInner({ klass, student }) {
               </div>
             ) : (
               <div className="room-callout">
-                아직 캐릭터가 없어요! 🛍️ 상점 → 🐰 캐릭터에서 마음에 드는 친구를 데려오세요.
+                아직 캐릭터가 없어요! 상점 → 캐릭터에서 마음에 드는 친구를 데려오세요.
               </div>
             )}
           </section>
@@ -745,7 +784,7 @@ function RoomInner({ klass, student }) {
           <div className="bg-white rounded-3xl shadow-xl p-6 w-full max-w-sm text-center space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="text-sm text-gray-400">캐릭터 3D 미리보기</div>
             <ItemThumb id={previewItem.id} size={190} />
-            <h3 className="text-2xl text-purple-600">{previewItem.name}</h3>
+            <h3 className="text-2xl">{previewItem.name}</h3>
             <p className="text-sm text-gray-500">구매하면 내 캐릭터로 선택해서 사용할 수 있어요.</p>
             <div className="text-amber-600">총 {fmt(costOf(previewItem) + taxForPart(costOf(previewItem), klass, 'item').tax)} {klass.currency}</div>
             <div className="flex gap-2">
@@ -847,7 +886,7 @@ function RoomInner({ klass, student }) {
                               disabled={Boolean(purchaseBusy)}
                               className={`room-mini-btn room-mini-btn-buy${student.cash >= total ? '' : ' is-short'}`}
                             >
-                              🔒 {fmt(total)}
+                              <Icon name="lock" size={14} className="-mt-0.5" /> {fmt(total)}
                             </button>
                           </div>
                         )}

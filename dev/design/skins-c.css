@@ -1,0 +1,14 @@
+/* ═════════ 11번부터 공통: 동전 단추(6번에서 고른 것)와 동전 더미 ═════════ */
+.coin .r2 { gap: 13px; }
+.coin .q { width: 60px; min-width: 60px; height: 60px; padding: 0; border: 0; border-radius: 50%; background: radial-gradient(circle at 35% 28%, #ffeb9c, #f4c430 62%); color: #553a05; font: 400 19px 'Bagel Fat One', sans-serif;
+  box-shadow: inset 0 0 0 3px #f4c430, inset 0 0 0 4.5px #c9971c, 0 4px 0 #b88612, 0 9px 8px var(--coin-sh, rgba(0, 0, 0, .3)); }
+.coin .q.minus { width: 54px; min-width: 54px; height: 54px; font-size: 17px; background: radial-gradient(circle at 35% 28%, #fff, #dadde2 62%); color: #a02f1a;
+  box-shadow: inset 0 0 0 3px #dadde2, inset 0 0 0 4.5px #a9afb8, 0 4px 0 #9299a3, 0 9px 8px var(--coin-sh, rgba(0, 0, 0, .26)); }
+
+/* ═════════ 11. 통장과 동전 (7번 틀을 물려받음) ═════════ */
+.v11 { --coin-sh: rgba(20, 30, 70, .3); }
+.v11 .pay > .dc.d1 { display: block; right: 44px; bottom: 22px; width: 138px; height: 104px; background: var(--coins5) 100% 100% / 62px auto no-repeat, var(--coins3) 0 100% / 62px auto no-repeat; }
+.v11 .hero > .dc.d2 { display: block; right: 18px; top: 14px; width: 40px; height: 38px; background: var(--coins3) center / contain no-repeat; }
+
+/* ═════════ 12. 칠판과 동전 자석 (10번 틀을 물려받음) ═════════ */
+.v12 { --coin-sh: rgba(0, 0, 0, .55); }

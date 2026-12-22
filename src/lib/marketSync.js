@@ -1,7 +1,7 @@
-import { doc, updateDoc, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
-  MARKET_PATH, advance, dueScheduleKeys, nextFx, DEFAULT_FX,
+  MARKET_PATH, advance, dueScheduleKeys, pendingSchedule, nextFx, DEFAULT_FX,
   fetchRealQuotes, applyRealPrices, mergeSeedStocks, stockListsEqual,
 } from './stocks';
 import { periodKeys, rankAssets } from './util';
@@ -38,13 +38,29 @@ export async function repairMarketStocks(classId) {
   });
 }
 
+const ticking = new Map(); // 학급별로 지금 처리 중인 예약 변동 (이 기기 안에서 겹치지 않게)
+
 /**
  * 예약된 시세 변동(아침 8:30 · 오후 3:00)을 적용해요.
  * 서버가 없으므로 그 시각 이후 앱을 연 사람이 처리하지만,
  * 트랜잭션으로 묶여 있어 여러 명이 동시에 열어도 딱 한 번만 반영됩니다.
  */
-export async function applyScheduledTicks(classId) {
+export function applyScheduledTicks(classId) {
+  if (!ticking.has(classId)) {
+    ticking.set(classId, runScheduledTicks(classId).finally(() => ticking.delete(classId)));
+  }
+  return ticking.get(classId);
+}
+
+async function runScheduledTicks(classId) {
   const ref = doc(db, ...MARKET_PATH(classId));
+
+  // 다른 사람이 이미 처리했으면 외부 시세를 부르지 않아요
+  try {
+    if (!pendingSchedule((await getDoc(ref)).data()).length) return;
+  } catch {
+    return; // 다음에 시장이 바뀌거나 화면에 다시 들어올 때 다시 시도해요
+  }
 
   // 예약 시각이 지났으면 실제 시세를 먼저 받아 둡니다 (실패하면 시뮬레이션으로)
   let real = null;
@@ -63,8 +79,7 @@ export async function applyScheduledTicks(classId) {
       const todo = dueScheduleKeys().filter((k) => !done.includes(k));
       let stocks = mergeSeedStocks(m.stocks || []);
       let fx = m.fx || DEFAULT_FX;
-      const repaired = !stockListsEqual(m.stocks || [], stocks);
-      if (!todo.length && !repaired) return;
+      if (!todo.length) return;
 
       if (real?.prices) {
         stocks = applyRealPrices(stocks, real.prices);

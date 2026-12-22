@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useOutletContext, Link } from 'react-router-dom';
-import { collection, doc, query, where, onSnapshot, runTransaction, increment } from 'firebase/firestore';
+import { collection, doc, getDoc, query, where, onSnapshot, runTransaction, increment } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt, netAssets } from '../../lib/util';
 import { MARKET_PATH, DEFAULT_FX, DEFAULT_KRW_PER_UNIT, mergeSeedStocks } from '../../lib/stocks';
 import { ensureBaselines } from '../../lib/marketSync';
 import AvatarView from '../../components/AvatarView';
 import { PROFILE_ITEMS, PROFILE_SLOTS, normalizeProfileOwned } from '../../lib/profile';
-import { itemPrice } from '../../lib/pricing';
+import { itemPrice, refundBase } from '../../lib/pricing';
 import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
 import { ITEM_MAP } from '../../lib/items';
 import { HERO_ITEM_MAP, heroItemValue } from '../../lib/hero';
 import { loanDueAmount } from '../../lib/loans.js';
+import Icon from '../../components/Icon.jsx';
 
 export default function MyPage() {
   const { klass, student, loans: contextLoans = [] } = useOutletContext();
@@ -31,7 +32,7 @@ export default function MyPage() {
     try {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data() || {};
-        const settings = { ...klass, ...((await tx.get(doc(db, 'classes', klass.id))).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
         const owned = normalizeProfileOwned(s.profileOwned);
         if (owned.includes(item.id)) throw new Error('이미 가지고 있는 프로필 아이템이에요.');
         const price = itemPrice(item.price, settings);
@@ -79,13 +80,15 @@ export default function MyPage() {
 
   const refundProfile = async (item) => {
     if (profileBusy || profileRefundBusyRef.current) return;
-    const refund = Math.floor(itemPrice(item.price, klass) * 0.5);
-    if (!window.confirm(item.name + '을(를) ' + fmt(refund) + klass.currency + '에 환불할까요?')) return;
+    const previewRefund = Math.floor(refundBase(item.price, klass) * 0.5);
+    if (!window.confirm(item.name + '을(를) ' + fmt(previewRefund) + klass.currency + '에 환불할까요?')) return;
     profileRefundBusyRef.current = true;
     setProfileBusy(item.id);
     try {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data() || {};
+        const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
+        const refund = Math.floor(refundBase(item.price, settings) * 0.5);
         const owned = normalizeProfileOwned(s.profileOwned);
         if (!owned.includes(item.id)) throw new Error('구매한 프로필 아이템이 아니에요.');
         const avatar = { ...(s.avatar || {}) };
@@ -162,14 +165,11 @@ export default function MyPage() {
   return (
     <div className="space-y-4">
       {/* 총자산 히어로 */}
-      <div className="relative overflow-hidden bg-gradient-to-br from-indigo-500 via-purple-500 to-fuchsia-500 rounded-3xl shadow-xl p-6 text-white flex items-center gap-5">
-        <span className="absolute right-4 top-3 text-2xl animate-pulse select-none">✨</span>
-        <span className="absolute right-14 bottom-4 text-lg opacity-60 select-none">💫</span>
-        <span className="absolute -left-4 -bottom-6 text-7xl opacity-15 select-none">💰</span>
+      <div className="stu-hero relative overflow-hidden bg-indigo-700 rounded-3xl shadow-xl p-6 text-white flex items-center gap-5">
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
-          className="group rounded-full bg-white/15 p-2 text-left shadow-inner transition hover:scale-105 hover:bg-white/25"
+          className="stu-hero-face group rounded-full bg-white/15 p-2 text-left shadow-inner transition hover:bg-white/25"
           title="프로필 상점 열기"
         >
           <AvatarView avatar={student.avatar} size={72} />
@@ -178,18 +178,18 @@ export default function MyPage() {
           </span>
         </button>
         <div className="relative">
-          <div className="text-sm text-white/70">{student.name}의 총자산 🏆</div>
-          <div className="text-4xl tabular-nums drop-shadow">{whole(total)} <span className="text-lg">{klass.currency}</span></div>
+          <div className="text-sm text-white/70">{student.name}의 총자산</div>
+          <div className="stu-hero-sum text-4xl tabular-nums">{whole(total)} <span className="text-lg">{klass.currency}</span></div>
           <div className="text-[11px] text-white/60 mt-1">현금 비중 {share}% · 예금·적금·주식까지 모두 더한 금액이에요</div>
         </div>
       </div>
 
       {profileOpen && (
-        <section className="rounded-3xl border-2 border-indigo-100 bg-white p-4 shadow-xl">
+        <section className="rounded-3xl border border-indigo-100 bg-white p-4 shadow-xl">
           <div className="mb-3 flex items-center gap-3">
             <div>
-              <h3 className="text-xl font-bold text-indigo-600">✨ 프로필 상점</h3>
-              <p className="text-xs text-gray-400">동물·이모티콘 프로필 사진을 하나씩 구매해 사용할 수 있어요. 환불은 구매가의 50%예요.</p>
+              <h3 className="text-xl font-bold">프로필 상점</h3>
+              <p className="text-xs text-gray-400">동물·이모티콘 프로필 사진을 하나씩 구매해 사용할 수 있어요. 환불은 물가 인상분을 뺀 가격의 50%예요.</p>
             </div>
             <button type="button" onClick={() => setProfileOpen(false)} className="ml-auto rounded-xl bg-gray-100 px-3 py-1 text-sm text-gray-500">닫기</button>
           </div>
@@ -226,7 +226,7 @@ export default function MyPage() {
                             </button>
                           </div>
                         ) : (
-                          <button type="button" onClick={() => buyProfile(item)} disabled={!!profileBusy || student.cash < price + tax} className="mt-1 w-full rounded-lg bg-amber-400 py-1 text-[11px] text-white disabled:bg-gray-300">
+                          <button type="button" onClick={() => buyProfile(item)} disabled={!!profileBusy || student.cash < price + tax} className="mt-1 w-full rounded-lg bg-amber-600 py-1 text-[11px] text-white disabled:bg-gray-300">
                             구매하기
                           </button>
                         )}
@@ -242,24 +242,23 @@ export default function MyPage() {
 
       <section className="rounded-3xl bg-white shadow-md border border-indigo-50 p-4">
         <div className="flex items-center gap-2 mb-3">
-          <span className="text-xl">📋</span>
-          <h3 className="font-bold text-indigo-700">자산 내역</h3>
+          <h3 className="font-bold">자산 내역</h3>
           <span className="ml-auto text-[11px] text-gray-400">모든 금액은 소수점 없이 표시</span>
         </div>
         <div className="grid sm:grid-cols-2 gap-x-8">
           {[
-            ['💵', '현금', student.cash, '/student/shop'],
-            ['🏦', '예금', student.deposit, '/student/bank'],
-            ['🐷', '적금', savingsSum, '/student/bank'],
-            ['📈', '주식 평가액', stockValue, '/student/stocks'],
-            ['🇰🇷', `원화 (${whole(student.krw || 0)}원)`, krwValue, '/student/bank'],
-            ['🇺🇸', `달러 ($${whole(student.usd || 0)})`, usdValue, '/student/bank'],
-            ['💳', '대출 잔액', loanBalance, '/student/bank', 'text-rose-600'],
-            ['🛋️', '공간 지출비', spaceSpending, '/student/room', 'text-purple-600'],
-            ['⚔️', '용사 아이템비', heroItemSpending, '/student/hero', 'text-violet-600'],
+            ['wallet', '현금', student.cash, '/student/shop'],
+            ['bank', '예금', student.deposit, '/student/bank'],
+            ['coins', '적금', savingsSum, '/student/bank'],
+            ['chart', '주식 평가액', stockValue, '/student/stocks'],
+            ['₩', `원화 (${whole(student.krw || 0)}원)`, krwValue, '/student/bank'],
+            ['$', `달러 ($${whole(student.usd || 0)})`, usdValue, '/student/bank'],
+            ['receipt', '대출 잔액', loanBalance, '/student/bank', 'text-rose-600'],
+            ['sofa', '공간 지출비', spaceSpending, '/student/room', 'text-gray-500'],
+            ['sword', '용사 아이템비', heroItemSpending, '/student/hero', 'text-gray-500'],
           ].map(([icon, label, value, to, tone]) => (
             <Link key={label} to={to} className="flex items-center gap-2 border-b border-gray-100 py-3 hover:bg-indigo-50/60 rounded-xl px-2 transition">
-              <span className="text-xl">{icon}</span>
+              <span className="grid w-5 place-items-center text-gray-400">{icon.length === 1 ? icon : <Icon name={icon} size={18} />}</span>
               <span className="flex-1 text-sm text-gray-600">{label}</span>
               <span className={`tabular-nums font-semibold ${tone || 'text-gray-800'}`}>{whole(value)} {klass.currency}</span>
               <span className="text-gray-300">›</span>
@@ -275,7 +274,7 @@ export default function MyPage() {
       </section>
 
       {student.jobName && (
-        <div className="rounded-3xl bg-gradient-to-r from-teal-500 to-emerald-500 text-white shadow-md p-4 flex items-center gap-3">
+        <div className="rounded-3xl bg-teal-700 text-white shadow-md p-4 flex items-center gap-3">
           <span className="text-3xl">{student.jobEmoji}</span>
           <div className="flex-1">
             <div className="text-xs text-white/70">내 직업</div>
@@ -290,9 +289,8 @@ export default function MyPage() {
 
       <Link
         to="/student/report"
-        className="block rounded-3xl bg-white shadow-md p-4 text-center hover:scale-[1.02] transition"
+        className="block rounded-3xl bg-white shadow-md p-4 text-center transition"
       >
-        <span className="text-xl">🐞</span>{' '}
         <span className="text-gray-600">이상한 점이나 좋은 생각이 있나요?</span>{' '}
         <span className="text-rose-500 underline">버그 신고 · 건의함 →</span>
       </Link>

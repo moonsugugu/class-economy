@@ -28,11 +28,16 @@ function quotesApiPlugin() {
   };
 }
 
-export default defineConfig({
+// `vite --mode mock` 은 로컬 시험용이다: 구글 로그인 없이 선생님 화면에 들어가고,
+// 데이터는 dev/mock-backend.mjs(가짜 저장 서버)에 쌓인다. 운영 빌드와는 상관없다.
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), quotesApiPlugin()],
   resolve: {
     alias: {
       'firebase/firestore': path.resolve(__dirname, 'src/lib/postgres-firestore.js'),
+      ...(mode === 'mock' ? { 'firebase/auth': path.resolve(__dirname, 'dev/mock-auth.js') } : {}),
     },
   },
-});
+  // 업데이트가 막힌 학교 태블릿 브라우저도 코드를 읽을 수 있게 문법을 낮춘다(?. ?? 같은 새 문법이 옛 문법으로 바뀐다).
+  build: { target: 'es2019' },
+}));

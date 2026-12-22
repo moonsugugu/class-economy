@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import {
-  collection, doc, query, orderBy, limit, onSnapshot, runTransaction, increment,
+  collection, doc, query, orderBy, limit, getDoc, onSnapshot, runTransaction, increment,
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
 import { priorityRankPrice, prioritySlots } from '../../lib/seatPriority';
+import { isActiveStudent } from '../../lib/studentState';
+import Icon from '../../components/Icon.jsx';
 
 function useNow(active) {
   const [now, setNow] = useState(Date.now());
@@ -37,15 +39,19 @@ export default function SeatsPage() {
   const [priorityRank, setPriorityRank] = useState(1);
   const [priorityAmount, setPriorityAmount] = useState('');
   const [priorityBusy, setPriorityBusy] = useState(false);
+  const [bidBusy, setBidBusy] = useState(false);
+  const bidBusyRef = useRef(false);
   const [msg, setMsg] = useState(null);
 
   const layout = klass.seatLayout;
-  const live = auction && auction.status === 'active';
-  const priorityLive = priorityMarket && priorityMarket.status === 'active';
+  // 'closing'은 선생님 화면이 정산하는 중 — 입찰은 못 하지만 아직 끝난 것도 아니에요.
+  const live = auction && ['active', 'closing'].includes(auction.status);
+  const priorityLive = priorityMarket && ['active', 'closing'].includes(priorityMarket.status);
   const now = useNow(!!live || !!priorityLive);
   const remaining = live ? auction.endsAt - now : 0;
   const priorityRemaining = priorityLive ? priorityMarket.endsAt - now : 0;
-  const open = live && remaining > 0;
+  const open = live && auction.status === 'active' && remaining > 0;
+  const priorityOpen = priorityLive && priorityMarket.status === 'active' && priorityRemaining > 0;
 
   useEffect(() => {
     return onSnapshot(collection(db, 'classes', klass.id, 'seats'), (snap) => {
@@ -105,20 +111,22 @@ export default function SeatsPage() {
 
   const placeBid = async () => {
     const amt = Math.floor(Number(amount));
-    if (!sel || !amt) return;
+    if (!sel || !amt || bidBusyRef.current) return;
     const auctionRef = doc(db, 'classes', klass.id, 'auctions', auction.id);
     const bidRef = doc(db, 'classes', klass.id, 'auctions', auction.id, 'bids', sel);
     const myRef = doc(db, 'classes', klass.id, 'students', student.id);
     const classRef = doc(db, 'classes', klass.id);
     const ledgerRef = doc(db, 'classes', klass.id, 'taxLedger', TAX_LEDGER_ID);
     let chargedTax = 0;
+    bidBusyRef.current = true;
+    setBidBusy(true);
     try {
       await runTransaction(db, async (tx) => {
         const a = (await tx.get(auctionRef)).data();
-        if (!a || a.status !== 'active' || Date.now() >= a.endsAt) throw new Error('경매가 이미 끝났어요!');
+        if (!a || a.status !== 'active' || Date.now() >= a.endsAt) throw new Error('경매가 마감되었어요!');
         const bSnap = await tx.get(bidRef);
         const prev = bSnap.exists() ? bSnap.data() : null;
-        const settings = { ...klass, ...((await tx.get(classRef)).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const nextTax = taxForPart(amt, settings, 'seat').tax;
         const previousTax = Number.isFinite(Number(prev?.tax)) ? Math.max(0, Math.floor(Number(prev.tax))) : 0;
         const taxDelta = nextTax - previousTax;
@@ -150,15 +158,18 @@ export default function SeatsPage() {
         tx.set(bidRef, { amount: amt, tax: nextTax, studentId: student.id, studentName: student.name, at: Date.now() });
         chargedTax = nextTax;
       });
-      flash('ok', `🔨 ${fmt(amt)}${klass.currency} 입찰 완료! 세금 ${fmt(chargedTax)}${klass.currency} 포함 · 더 높은 입찰이 나오면 함께 돌려받아요.`);
+      flash('ok', `${fmt(amt)}${klass.currency} 입찰 완료! 세금 ${fmt(chargedTax)}${klass.currency} 포함 · 더 높은 입찰이 나오면 함께 돌려받아요.`);
       setSel(null); setAmount('');
     } catch (e) {
       flash('err', e.message);
+    } finally {
+      bidBusyRef.current = false;
+      setBidBusy(false);
     }
   };
 
   const placePriorityBid = async () => {
-    if (priorityBusy || !priorityMarket || priorityMarket.status !== 'active' || priorityRemaining <= 0 || live) return;
+    if (priorityBusy || !priorityOpen || live) return;
     const rank = Math.max(1, Math.min(prioritySlots(priorityMarket.slots), Math.floor(Number(priorityRank) || 1)));
     const amt = Math.floor(Number(priorityAmount));
     const minBid = priorityRankPrice(priorityMarket, rank);
@@ -176,13 +187,13 @@ export default function SeatsPage() {
       await runTransaction(db, async (tx) => {
         const marketSnap = await tx.get(marketRef);
         const market = marketSnap.data();
-        if (!market || market.status !== 'active' || Date.now() >= market.endsAt) throw new Error('고정자리 선택권 시장이 이미 끝났어요.');
+        if (!market || market.status !== 'active' || Date.now() >= market.endsAt) throw new Error('고정자리 선택권 시장이 마감되었어요.');
         const previousSnap = await tx.get(bidRef);
         const previous = previousSnap.exists() ? previousSnap.data() : null;
         const meSnap = await tx.get(myRef);
         const me = meSnap.data() || {};
         if (me.seatPriority?.status === 'selecting') throw new Error('이미 선택권을 가지고 있어 자리를 먼저 선택해 주세요.');
-        const settings = { ...klass, ...((await tx.get(classRef)).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const nextTax = taxForPart(amt, settings, 'seat').tax;
         const previousAmount = Math.floor(Number(previous?.amount) || 0);
         const previousTax = Math.floor(Number(previous?.tax) || 0);
@@ -216,7 +227,7 @@ export default function SeatsPage() {
       });
       setPriorityRank(rank);
       setPriorityAmount(String(amt));
-      flash('ok', `🏅 ${rank}등 선택권에 ${fmt(amt)}${klass.currency} 입찰 완료! 세금 ${fmt(chargedTax)}${klass.currency} 포함`);
+      flash('ok', `${rank}등 선택권에 ${fmt(amt)}${klass.currency} 입찰 완료! 세금 ${fmt(chargedTax)}${klass.currency} 포함`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -244,7 +255,10 @@ export default function SeatsPage() {
         const winners = market.winners || [];
         const previousWinners = winners.filter((winner) => Number(winner.rank) < Number(currentRight.rank));
         for (const winner of previousWinners) {
-          const previous = (await tx.get(doc(db, 'classes', klass.id, 'students', winner.studentId))).data();
+          const previousSnap = await tx.get(doc(db, 'classes', klass.id, 'students', winner.studentId));
+          const previous = previousSnap.data();
+          // 삭제되었거나 보관된 학생은 자리를 고를 수 없으니 기다리지 않아요.
+          if (!previousSnap.exists() || !isActiveStudent(previous)) continue;
           if (previous?.seatPriority?.marketId !== priorityMarket.id || previous.seatPriority.status !== 'selected') {
             throw new Error(`${winner.rank}등 선택권 학생이 먼저 자리를 골라야 해요.`);
           }
@@ -261,7 +275,7 @@ export default function SeatsPage() {
           seatPriority: { ...currentRight, status: 'selected', seatKey, selectedAt: Date.now() },
         });
       });
-      flash('ok', `⭐ ${Number(seatKey.split('-')[0]) + 1}-${Number(seatKey.split('-')[1]) + 1} 자리를 선택했어요!`);
+      flash('ok', `${Number(seatKey.split('-')[0]) + 1}-${Number(seatKey.split('-')[1]) + 1} 자리를 선택했어요!`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -272,7 +286,7 @@ export default function SeatsPage() {
   if (!layout) {
     return (
       <div className="space-y-4">
-        <h2 className="text-2xl text-teal-600">🪑 자리 부동산</h2>
+        <h2 className="text-2xl">자리 부동산</h2>
         <div className="bg-white rounded-3xl shadow p-10 text-center text-gray-400">
           아직 선생님이 자리 배치도를 만들지 않았어요.<br />조금만 기다려 주세요!
         </div>
@@ -290,7 +304,7 @@ export default function SeatsPage() {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-2xl text-teal-600">🪑 자리 부동산</h2>
+      <h2 className="text-2xl">자리 부동산</h2>
 
       {msg && (
         <div className={`rounded-2xl px-4 py-3 ${msg.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>
@@ -299,14 +313,14 @@ export default function SeatsPage() {
       )}
 
       {priorityLive && (
-        <div className="rounded-3xl bg-gradient-to-r from-amber-400 to-orange-400 px-5 py-4 text-white shadow-lg">
+        <div className="rounded-3xl bg-amber-700 px-5 py-4 text-white shadow-lg">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-2xl">🏅</span>
+            <Icon name="trophy" size={26} />
             <div className="flex-1">
-              <div className="text-lg">고정자리 선택권 시장 진행 중!</div>
+              <div className="text-lg">{priorityOpen ? '고정자리 선택권 시장 진행 중!' : priorityMarket.status === 'closing' ? '고정자리 선택권 시장 마감 — 정산 중이에요' : '고정자리 선택권 시장 마감 — 선생님의 정산을 기다려요'}</div>
               <div className="text-sm opacity-90">{priorityMarket.slots}등까지 입찰할 수 있어요. 당첨자는 등수 순서대로 자리를 고릅니다.</div>
             </div>
-            <div className="text-3xl tabular-nums">{fmtLeft(priorityRemaining)}</div>
+            <div className="text-3xl tabular-nums">{priorityMarket.status === 'closing' ? '정산 중' : fmtLeft(priorityRemaining)}</div>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {Array.from({ length: prioritySlots(priorityMarket.slots) }, (_, index) => {
@@ -345,7 +359,7 @@ export default function SeatsPage() {
                 className="w-32 rounded-xl px-3 py-2 text-right text-gray-700 outline-none"
                 placeholder="입찰금"
               />
-              <button onClick={placePriorityBid} disabled={priorityBusy} className="rounded-xl bg-white px-4 py-2 font-bold text-amber-600 shadow disabled:opacity-50">
+              <button onClick={placePriorityBid} disabled={priorityBusy || !priorityOpen} className="rounded-xl bg-white px-4 py-2 font-bold text-amber-600 shadow disabled:opacity-50">
                 {priorityBusy ? '처리 중...' : myPriorityBid ? '입찰 올리기' : '선택권 입찰'}
               </button>
             </div>
@@ -355,19 +369,18 @@ export default function SeatsPage() {
       )}
 
       {prioritySelecting && (
-        <div className="rounded-3xl border-2 border-amber-200 bg-amber-50 px-5 py-4 text-amber-800 shadow">
-          <div className="text-lg font-bold">🏅 {priorityRight.rank}등 고정자리 선택권을 얻었어요!</div>
+        <div className="rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-800 shadow">
+          <div className="text-lg font-bold">{priorityRight.rank}등 고정자리 선택권을 얻었어요!</div>
           <p className="mt-1 text-sm">내 앞 순위 학생이 먼저 선택한 뒤, 아래 자리 배치도에서 빈 자리를 눌러 원하는 자리를 골라 주세요.</p>
           {live && <p className="mt-1 text-xs text-rose-500">일반 자리 경매가 끝난 뒤 선택할 수 있어요.</p>}
         </div>
       )}
 
       {live && (
-        <div className={`rounded-3xl px-5 py-4 text-white shadow-lg ${open ? 'bg-gradient-to-r from-rose-500 to-orange-400' : 'bg-gray-400'}`}>
+        <div className={`rounded-3xl px-5 py-4 text-white shadow-lg ${open ? 'bg-rose-700' : 'bg-gray-400'}`}>
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="text-2xl">🔨</span>
             <div className="flex-1">
-              <div className="text-lg">{open ? '자리 경매 진행 중!' : '경매 마감 — 선생님의 정산을 기다려요'}</div>
+              <div className="text-lg">{open ? '자리 경매 진행 중!' : auction.status === 'closing' ? '경매 마감 — 정산 중이에요' : '경매 마감 — 선생님의 정산을 기다려요'}</div>
               <div className="text-sm opacity-90">시작가 {fmt(auction.startPrice || 1)} {klass.currency} · 반짝이는 자리를 눌러 입찰하세요</div>
             </div>
             {open && <div className="text-3xl tabular-nums">{fmtLeft(remaining)}</div>}
@@ -377,7 +390,7 @@ export default function SeatsPage() {
 
       {/* 칠판 + 자리 배치도 */}
       <div className="bg-white rounded-3xl shadow p-5">
-        <div className="bg-emerald-800 text-emerald-100 text-center rounded-xl py-2 mb-4 tracking-widest">📗 칠판 (앞)</div>
+        <div className="bg-emerald-800 text-emerald-100 text-center rounded-xl py-2 mb-4 tracking-widest">칠판 (앞)</div>
         <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))` }}>
           {Array.from({ length: layout.rows * layout.cols }, (_, i) => {
             const r = Math.floor(i / layout.cols), c = i % layout.cols;
@@ -397,10 +410,10 @@ export default function SeatsPage() {
                   if (priorityChoice) choosePrioritySeat(key);
                   else if (auctionable) { setSel(key); setAmount(String(bid ? bid.amount + 1 : auction?.startPrice || 1)); }
                 }}
-                className={`rounded-xl border-2 p-1.5 min-h-16 text-center transition ${
+                className={`rounded-xl border p-1.5 min-h-16 text-center transition ${
                   mine ? 'border-teal-500 bg-teal-50'
-                    : priorityChoice ? 'border-amber-300 bg-amber-50 animate-pulse cursor-pointer hover:scale-105'
-                    : auctionable ? (myTop ? 'border-amber-400 bg-amber-50' : 'border-rose-300 bg-rose-50 animate-pulse cursor-pointer hover:scale-105')
+                    : priorityChoice ? 'border-amber-300 bg-amber-50 animate-pulse cursor-pointer'
+                    : auctionable ? (myTop ? 'border-amber-400 bg-amber-50' : 'border-rose-300 bg-rose-50 animate-pulse cursor-pointer')
                     : owner ? 'border-gray-200 bg-gray-50'
                     : 'border-dashed border-gray-200'
                 }`}
@@ -408,7 +421,7 @@ export default function SeatsPage() {
                 <div className="text-[10px] text-gray-400">{r + 1}-{c + 1}</div>
                 {owner ? (
                   <div className={`text-sm leading-tight ${mine ? 'text-teal-700' : 'text-gray-600'}`}>
-                    {owner.ownerName}{mine && ' ⭐'}
+                    {owner.ownerName}{mine && ''}
                   </div>
                 ) : bid && open ? (
                   <div className="text-xs leading-tight">
@@ -424,7 +437,7 @@ export default function SeatsPage() {
         </div>
         {mySeats.length > 0 && (
           <p className="text-sm text-teal-600 mt-3">
-            ⭐ 내 자리: {mySeats.map(([k, s]) => `${Number(k.split('-')[0]) + 1}-${Number(k.split('-')[1]) + 1} (${fmt(s.price)}${klass.currency})`).join(', ')}
+            내 자리: {mySeats.map(([k, s]) => `${Number(k.split('-')[0]) + 1}-${Number(k.split('-')[1]) + 1} (${fmt(s.price)}${klass.currency})`).join(', ')}
           </p>
         )}
         <p className="text-xs text-gray-400 mt-2">입찰하면 그 금액이 바로 빠져나가고, 다른 친구가 더 높게 부르면 자동으로 돌려받아요.</p>
@@ -434,7 +447,7 @@ export default function SeatsPage() {
       {sel && open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" onClick={() => setSel(null)}>
           <div className="bg-white rounded-3xl p-6 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-xl mb-1">🔨 {Number(sel.split('-')[0]) + 1}-{Number(sel.split('-')[1]) + 1} 자리 입찰</h3>
+            <h3 className="text-xl mb-1">{Number(sel.split('-')[0]) + 1}-{Number(sel.split('-')[1]) + 1} 자리 입찰</h3>
             <div className="text-sm text-gray-400 mb-3">
               {bids[sel]
                 ? <>현재 최고: <b className="text-rose-500">{bids[sel].studentName}</b> {fmt(bids[sel].amount)} {klass.currency}</>
@@ -446,13 +459,13 @@ export default function SeatsPage() {
               type="number"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
-              className="w-full rounded-xl border-2 border-gray-200 px-4 py-3 text-xl text-center outline-none focus:border-rose-400 mb-3"
+              className="w-full rounded-xl border border-gray-200 px-4 py-3 text-xl text-center outline-none focus:border-rose-400 mb-3"
             />
             <div className="text-xs text-gray-400 text-center mb-3">
               입찰금 {fmt(Math.floor(Number(amount) || 0))} + 예상 세금 {fmt(taxForPart(Math.floor(Number(amount) || 0), klass, 'seat').tax)} {klass.currency}
             </div>
-            <button onClick={placeBid} className="w-full rounded-2xl py-3 bg-rose-500 hover:bg-rose-600 text-white text-lg">
-              입찰하기
+            <button onClick={placeBid} disabled={bidBusy} className="w-full rounded-2xl py-3 bg-indigo-700 hover:bg-indigo-800 text-white text-lg">
+              {bidBusy ? '처리 중...' : '입찰하기'}
             </button>
           </div>
         </div>

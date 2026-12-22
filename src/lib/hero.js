@@ -1,6 +1,6 @@
 import maleHeroBaseArt from '../assets/hero-guardian-male-base-cutout.webp';
 import femaleHeroBaseArt from '../assets/hero-guardian-female-base-cutout.webp';
-import neonFoxPetArt from '../assets/hero-pet-neon-fox.png';
+import neonFoxPetArt from '../assets/hero-pet-neon-fox-cutout.webp';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -423,7 +423,9 @@ export function normalizeHero(raw = {}) {
     : {};
   const enhancements = source.enhancements && typeof source.enhancements === 'object'
     ? Object.fromEntries(Object.entries(source.enhancements)
-      .filter(([itemId]) => typeof itemId === 'string' && itemId.trim())
+      // 가진 아이템의 강화만 남긴다. 예전에는 환불해도 강화 기록이 저장소에서 지워지지 않아,
+      // 다시 사면 강화가 그대로 돌아오고 환불금에 예전 강화비가 또 붙었다.
+      .filter(([itemId]) => typeof itemId === 'string' && itemId.trim() && owned.includes(itemId))
       .map(([itemId, value]) => [itemId, {
         ...(value && typeof value === 'object' ? value : {}),
         level: clamp(Number(value?.level) || 0, 0, HERO_ENHANCEMENT_MAX_LEVEL),

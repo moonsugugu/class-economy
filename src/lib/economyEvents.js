@@ -26,7 +26,7 @@ export const ECONOMY_EVENTS = [
   event('rateHike', '은행·금리', '기준금리 인상', '예금 이자율을 2%p 올립니다.', { depositRateDelta: 2 }),
   event('rateCut', '은행·금리', '기준금리 인하', '예금 이자율을 1%p 내립니다.', { depositRateDelta: -1 }),
   event('preferentialRate', '은행·금리', '은행 특별 우대금리', '예금 이자를 2배로 지급합니다.', { depositInterestMultiplier: 2 }),
-  event('youthSavings', '은행·금리', '청소년 저축 장려 기간', '새로 가입하는 적금에 30 보너스를 지급합니다.', { savingsSignupBonus: 30 }),
+  event('youthSavings', '은행·금리', '청소년 저축 장려 기간', '새로 가입하는 적금 하나에 만기 때 30 보너스를 지급합니다.', { savingsSignupBonus: 30 }),
   event('bankLiquidity', '은행·금리', '은행 유동성 위기', '예금 인출 때 수수료 10을 부과합니다.', { withdrawalFee: 10 }),
   event('bankMaintenance', '은행·금리', '은행 시스템 점검', '이번 이벤트 기간에는 예금 이자를 지급하지 않습니다.', { depositRateMultiplier: 0 }),
   event('loanActivation', '은행·금리', '대출 활성화 정책', '대출 이자율을 2%p 낮추고 한도를 1.5배로 늘립니다.', { loanRateDelta: -2, loanLimitMultiplier: 1.5 }),
@@ -146,7 +146,7 @@ export function eventEffectSummary(event = {}) {
   if (Number(effects.targetStockChangePct)) items.push(`관련 주식 ${signedNumber(effects.targetStockChangePct)}%`);
   if (Number(effects.depositRateDelta)) items.push(`예금 이율 ${signedNumber(effects.depositRateDelta)}%p`);
   if (Number(effects.depositInterestMultiplier)) items.push(`예금 이자 ×${effects.depositInterestMultiplier}`);
-  if (Number(effects.savingsSignupBonus)) items.push(`적금 신규 가입 +${Math.round(effects.savingsSignupBonus)}`);
+  if (Number(effects.savingsSignupBonus)) items.push(`적금 만기 보너스 +${Math.round(effects.savingsSignupBonus)}`);
   if (Number(effects.withdrawalFee)) items.push(`예금 출금 수수료 ${Math.round(effects.withdrawalFee)}`);
   if (Number(effects.loanRateDelta)) items.push(`대출 이율 ${signedNumber(effects.loanRateDelta)}%p`);
   if (Number(effects.loanLimitMultiplier)) items.push(`대출 한도 ×${effects.loanLimitMultiplier}`);

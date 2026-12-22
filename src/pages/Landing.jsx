@@ -7,6 +7,8 @@ import {
 import { auth, db, googleProvider } from '../firebase';
 import { useApp } from '../context/AppContext';
 import { isActiveStudent } from '../lib/studentState';
+import Icon from '../components/Icon.jsx';
+import ThemeSwitch from '../components/ThemeSwitch.jsx';
 
 export default function Landing() {
   const navigate = useNavigate();
@@ -37,7 +39,7 @@ export default function Landing() {
     const n = name.trim();
     const p = pin.trim();
     if (!c || !n) return setError('학급 코드와 이름을 모두 입력해 주세요.');
-    if (p.length !== 4) return setError('비밀번호는 숫자 4자리로 입력해 주세요. 🔒');
+    if (p.length !== 4) return setError('비밀번호는 숫자 4자리로 입력해 주세요.');
     setBusy(true);
     try {
       const classSnap = await getDocs(query(collection(db, 'classes'), where('code', '==', c)));
@@ -56,7 +58,7 @@ export default function Landing() {
         const docSnap = existingStudent;
         const saved = String(docSnap.data().pin || '');
         if (saved && saved !== p) {
-          setError('비밀번호가 달라요. 처음 정한 4자리를 입력해 주세요! 🔒 (잊었다면 선생님께 말씀드리세요)');
+          setError('비밀번호가 달라요. 처음 정한 4자리를 입력해 주세요! (잊었다면 선생님께 말씀드리세요)');
           return;
         }
         // 예전에 만들어진 학생은 이번에 입력한 번호를 비밀번호로 저장해요
@@ -95,59 +97,39 @@ export default function Landing() {
     }
   };
 
+  const field = 'w-full rounded-lg border border-gray-300 bg-white px-4 py-3 text-lg outline-none focus:border-indigo-600';
+  const outLink = 'underline decoration-gray-300 underline-offset-4 hover:text-gray-900 hover:decoration-gray-500';
+
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center p-6">
-      <div className="text-center mb-10">
-        <div className="text-7xl mb-3">🏦</div>
-        <div className="flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1">
-          <h1 className="text-4xl sm:text-5xl text-indigo-700">우리 반 경제나라</h1>
-          <span className="text-sm text-gray-400">made by</span>
-          <a
-            href="https://moonsunezipbrand.vercel.app"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border-2 border-purple-200 bg-white px-3 py-1 text-sm text-purple-600 shadow-sm transition hover:-translate-y-0.5 hover:border-purple-400 hover:bg-purple-50"
-          >
-            문수네집
-          </a>
+    <div className="landing relative min-h-screen flex flex-col items-center justify-center p-6">
+      <ThemeSwitch className="absolute right-4 top-4" />
+      <div className="text-center mb-9">
+        <div className="landing-logo mx-auto mb-4 grid h-14 w-14 place-items-center rounded-xl bg-indigo-800 text-white">
+          <Icon name="bank" size={30} />
         </div>
-        <p className="text-gray-500 text-lg">벌고, 모으고, 투자하고, 꾸미는 학급 경제 놀이터</p>
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          <a
-            href="https://moonsunezipbrand.vercel.app"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border-2 border-purple-200 bg-white/90 px-4 py-2 text-sm text-purple-600 shadow-sm transition hover:-translate-y-0.5 hover:border-purple-400 hover:bg-purple-50"
-          >
-            🏠 문수네집
-          </a>
-          <a
-            href="https://www.instagram.com/moonsune.zip/"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border-2 border-pink-200 bg-white/90 px-4 py-2 text-sm text-pink-600 shadow-sm transition hover:-translate-y-0.5 hover:border-pink-400 hover:bg-pink-50"
-          >
-            📷 Instagram
-          </a>
-          <a
-            href="https://moonsunezip.com"
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-full border-2 border-sky-200 bg-white/90 px-4 py-2 text-sm text-sky-600 shadow-sm transition hover:-translate-y-0.5 hover:border-sky-400 hover:bg-sky-50"
-          >
-            🌐 moonsune.zip
-          </a>
+        <div className="flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1">
+          <h1 className="text-4xl sm:text-5xl">우리 반 경제나라</h1>
+          <span className="text-sm text-gray-500">
+            made by{' '}
+            <a href="https://moonsunezipbrand.vercel.app" target="_blank" rel="noreferrer" className={outLink}>문수네집</a>
+          </span>
+        </div>
+        <p className="mt-2 text-gray-600 text-lg">벌고, 모으고, 투자하고, 꾸미는 학급 경제 놀이터</p>
+        <div className="mt-3 flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm text-gray-500">
+          <a href="https://moonsunezipbrand.vercel.app" target="_blank" rel="noreferrer" className={outLink}>문수네집</a>
+          <a href="https://www.instagram.com/moonsune.zip/" target="_blank" rel="noreferrer" className={outLink}>Instagram</a>
+          <a href="https://moonsunezip.com" target="_blank" rel="noreferrer" className={outLink}>moonsune.zip</a>
         </div>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-6 w-full max-w-4xl">
+      <div className="grid md:grid-cols-2 gap-5 w-full max-w-4xl">
         {/* 학생 입장 */}
-        <div className="bg-white rounded-3xl shadow-xl p-8 border-4 border-yellow-200">
-          <h2 className="text-2xl text-amber-600 mb-1">🧑‍🎓 학생 입장</h2>
-          <p className="text-gray-400 text-sm mb-5">
+        <div className="t-card bg-white rounded-xl border border-gray-200 p-7">
+          <h2 className="text-2xl mb-1">학생 입장</h2>
+          <p className="text-gray-500 text-sm mb-5">
             {invitedCode ? '학급 코드가 채워졌어요! 이름과 비밀번호만 쓰면 돼요' : '선생님이 알려준 학급 코드로 들어와요'}
             <br />
-            <span className="text-amber-500">🔒 비밀번호는 처음 입장할 때 내가 정해요. 꼭 기억하세요!</span>
+            <span className="text-amber-700">비밀번호는 처음 입장할 때 내가 정해요. 꼭 기억하세요!</span>
           </p>
           <form onSubmit={studentJoin} className="space-y-3">
             <input
@@ -155,34 +137,34 @@ export default function Landing() {
               onChange={(e) => setCode(e.target.value)}
               placeholder="학급 코드 (예: AB12CD)"
               maxLength={6}
-              className="w-full rounded-2xl border-2 border-gray-200 px-4 py-3 text-lg tracking-widest uppercase focus:border-amber-400 outline-none"
+              className={field + ' tracking-widest uppercase placeholder:tracking-normal placeholder:normal-case'}
             />
             <input
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-              placeholder="나만의 비밀번호 4자리 🔒"
+              placeholder="나만의 비밀번호 4자리"
               inputMode="numeric"
               maxLength={4}
-              className="w-full rounded-2xl border-2 border-gray-200 px-4 py-3 text-lg tracking-[0.4em] text-center focus:border-amber-400 outline-none"
+              className={field + ' tracking-[0.4em] placeholder:tracking-normal'}
             />
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="내 이름 (또는 번호+이름)"
               autoFocus={!!invitedCode}
-              className="w-full rounded-2xl border-2 border-gray-200 px-4 py-3 text-lg focus:border-amber-400 outline-none"
+              className={field}
             />
             <button
               disabled={busy}
-              className="w-full bg-amber-400 hover:bg-amber-500 disabled:opacity-50 text-white rounded-2xl py-3 text-xl shadow transition"
+              className="w-full rounded-lg bg-indigo-700 py-3 text-lg text-white transition-colors hover:bg-indigo-800 disabled:opacity-50"
             >
-              {busy ? '입장 중...' : '🎒 교실 입장하기'}
+              {busy ? '입장 중...' : '교실 입장하기'}
             </button>
           </form>
           {session && (
             <button
               onClick={() => navigate('/student')}
-              className="mt-3 w-full text-sm text-amber-600 underline"
+              className="mt-3 w-full text-sm text-indigo-700 underline underline-offset-4"
             >
               {session.name}(으)로 이어서 하기 →
             </button>
@@ -190,12 +172,12 @@ export default function Landing() {
         </div>
 
         {/* 교사 로그인 */}
-        <div className="bg-white rounded-3xl shadow-xl p-8 border-4 border-indigo-200 flex flex-col">
-          <h2 className="text-2xl text-indigo-600 mb-1">👩‍🏫 선생님 로그인</h2>
-          <p className="text-gray-400 text-sm mb-5">구글 계정으로 로그인하고 학급을 관리해요</p>
+        <div className="t-card bg-white rounded-xl border border-gray-200 p-7 flex flex-col">
+          <h2 className="text-2xl mb-1">선생님 로그인</h2>
+          <p className="text-gray-500 text-sm mb-5">구글 계정으로 로그인하고 학급을 관리해요</p>
           <button
             onClick={teacherLogin}
-            className="w-full bg-white border-2 border-gray-300 hover:border-indigo-400 rounded-2xl py-3 text-lg flex items-center justify-center gap-3 shadow-sm transition"
+            className="w-full rounded-lg border border-gray-300 bg-white py-3 text-lg flex items-center justify-center gap-3 transition-colors hover:bg-gray-50"
           >
             <svg width="22" height="22" viewBox="0 0 48 48">
               <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3l5.7-5.7C34.3 6.1 29.4 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
@@ -208,19 +190,19 @@ export default function Landing() {
           {teacher && (
             <button
               onClick={() => navigate('/teacher')}
-              className="mt-3 w-full text-sm text-indigo-600 underline"
+              className="mt-3 w-full text-sm text-indigo-700 underline underline-offset-4"
             >
               {teacher.displayName} 선생님 대시보드로 →
             </button>
           )}
-          <div className="mt-auto pt-6 text-xs text-gray-400 leading-relaxed">
+          <div className="mt-auto pt-6 text-sm text-gray-500 leading-relaxed">
             선생님은 학급 코드를 만들고 화폐·월급·상점·이율을 관리할 수 있어요.
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="mt-6 bg-red-50 border-2 border-red-200 text-red-600 rounded-2xl px-6 py-3">
+        <div className="mt-6 bg-red-50 border border-red-200 text-red-700 rounded-lg px-6 py-3">
           {error}
         </div>
       )}

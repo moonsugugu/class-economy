@@ -146,8 +146,8 @@ export default function HeroDuelPage() {
       flash(
         result.won ? 'ok' : 'err',
         result.won
-          ? `🏆 ${result.opponentName}에게 승리했어요! ${result.reward}${klass.currency}를 받았어요.${result.extraCost ? ` 추가 비용 ${result.extraCost}${klass.currency}를 냈어요.` : ''} (${result.attempt}회)`
-          : `💥 ${result.opponentName}에게 졌어요. 보상은 0${klass.currency}예요.${result.extraCost ? ` 추가 비용 ${result.extraCost}${klass.currency}를 냈어요.` : ''} (${result.attempt}회)`,
+          ? `${result.opponentName}에게 승리했어요! ${result.reward}${klass.currency}를 받았어요.${result.extraCost ? ` 추가 비용 ${result.extraCost}${klass.currency}를 냈어요.` : ''} (${result.attempt}회)`
+          : `${result.opponentName}에게 졌어요. 보상은 0${klass.currency}예요.${result.extraCost ? ` 추가 비용 ${result.extraCost}${klass.currency}를 냈어요.` : ''} (${result.attempt}회)`,
       );
       setDuelResult(result);
       setBattlePhase(result.won ? 'win' : 'lose');
@@ -170,7 +170,7 @@ export default function HeroDuelPage() {
       <button
         key={item.id}
         onClick={() => setSelectedId(item.id)}
-        className={`w-full rounded-2xl border-2 p-3 text-left transition hover:-translate-y-0.5 ${selectedNow ? 'border-rose-400 bg-rose-50 shadow' : 'border-gray-100 bg-white hover:border-rose-200'}`}
+        className={`w-full rounded-2xl border p-3 text-left transition ${selectedNow ? 'border-rose-400 bg-rose-50 shadow' : 'border-gray-100 bg-white hover:border-rose-200'}`}
       >
         <div className="flex items-center gap-3">
           <HeroItemVisual item={HERO_ITEM_MAP[item.hero.character]} size={58} showLevel={false} />
@@ -192,7 +192,7 @@ export default function HeroDuelPage() {
       <VictoryFireworks active={fireworks} />
       <div className="flex items-center gap-3 flex-wrap">
         <div>
-          <h2 className="text-2xl text-rose-600">⚔️ 친구와 대결하기</h2>
+          <h2 className="text-2xl">친구와 대결하기</h2>
           <p className="text-sm text-gray-400">전투력 비율로 승률을 정해 우리 반 친구와 겨뤄요.</p>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
@@ -203,7 +203,7 @@ export default function HeroDuelPage() {
 
       {msg && <div className={`rounded-2xl px-4 py-3 ${msg.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>{msg.text}</div>}
 
-      <div className="rounded-3xl bg-gradient-to-r from-rose-500 to-orange-400 p-5 text-white shadow-lg">
+      <div className="rounded-3xl bg-gray-900 p-5 text-white">
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <div className="text-white/75 text-sm">내 용사</div>
@@ -233,7 +233,7 @@ export default function HeroDuelPage() {
       ) : (
         <>
           <div className="rounded-3xl bg-white p-5 shadow">
-            <h3 className="mb-1 text-lg text-gray-700">🎯 대결 상대 선택</h3>
+            <h3 className="mb-1 text-lg text-gray-700">대결 상대 선택</h3>
             <p className="mb-4 text-xs text-gray-400">내 전투력 순위에서 위 {above.length}/2명·아래 {below.length}/2명, 최대 4명 중에서 선택할 수 있어요.</p>
             <div className="grid gap-3 sm:grid-cols-2">
               {above.map((item) => opponentCard(item, '전투력 위'))}
@@ -272,7 +272,7 @@ export default function HeroDuelPage() {
                   disabled={busy}
                   className="rounded-2xl bg-rose-500 px-6 py-3 font-bold text-white shadow hover:bg-rose-600 disabled:bg-gray-300"
                 >
-                  {busy ? '대결 중...' : attempts >= HERO_DUEL_LIMIT ? `추가 대결 (${extraCost}${klass.currency})` : '⚔️ 대결 시작'}
+                  {busy ? '대결 중...' : attempts >= HERO_DUEL_LIMIT ? `추가 대결 (${extraCost}${klass.currency})` : '대결 시작'}
                 </button>
               </div>
               <p className="mt-3 text-xs text-gray-400">승률은 내 전투력 ÷ (내 전투력 + 상대 전투력)으로 계산해요.</p>

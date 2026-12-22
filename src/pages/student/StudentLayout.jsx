@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { collection, doc, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useApp } from '../../context/AppContext';
@@ -7,26 +7,31 @@ import { fmt, netAssets } from '../../lib/util';
 import { MARKET_PATH, DEFAULT_FX, DEFAULT_KRW_PER_UNIT, mergeSeedStocks } from '../../lib/stocks';
 import { activeEconomyEvents, eventEffectSummary } from '../../lib/economyEvents.js';
 import FeatureGuideModal from '../../components/FeatureGuideModal.jsx';
+import Icon from '../../components/Icon.jsx';
+import ThemeSwitch from '../../components/ThemeSwitch.jsx';
+import { isActiveStudent } from '../../lib/studentState';
+import { preloadStudentPages } from '../../lazyPages.js';
 
 const NAV = [
-  ['/student', '🏠', '마이', true],
-  ['/student/shop', '🏪', '상점'],
-  ['/student/bank', '🏦', '은행'],
-  ['/student/stocks', '📈', '주식'],
-  ['/student/missions', '🎯', '오늘 미션'],
-  ['/student/payment-request', '🧾', '지급요청'],
-  ['/student/lottery', '🎟️', '복권'],
-  ['/student/class', '🏛️', '학급'],
-  ['/student/seats', '🪑', '자리'],
-  ['/student/room', '🛋️', '내 공간'],
-  ['/student/visit', '🏠', '놀러가기'],
-  ['/student/hero', '⚔️', '용사키우기'],
-  ['/student/hero/duel', '🥊', '친구 대결'],
-  ['/student/hero/raid', '🛡️', '보스레이드'],
+  ['/student', 'home', '마이', true],
+  ['/student/shop', 'store', '상점'],
+  ['/student/bank', 'bank', '은행'],
+  ['/student/stocks', 'chart', '주식'],
+  ['/student/missions', 'target', '오늘 미션'],
+  ['/student/payment-request', 'receipt', '지급요청'],
+  ['/student/lottery', 'ticket', '복권'],
+  ['/student/class', 'users', '학급'],
+  ['/student/seats', 'chair', '자리'],
+  ['/student/room', 'sofa', '내 공간'],
+  ['/student/visit', 'door', '놀러가기'],
+  ['/student/hero', 'sword', '용사키우기'],
+  ['/student/hero/duel', 'duel', '친구 대결'],
+  ['/student/hero/raid', 'shield', '보스레이드'],
 ];
 
 export default function StudentLayout() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const { session, saveSession } = useApp();
   const [klass, setKlass] = useState(null);
   const [student, setStudent] = useState(null);
@@ -44,7 +49,8 @@ export default function StudentLayout() {
     const unsub2 = onSnapshot(
       doc(db, 'classes', session.classId, 'students', session.studentId),
       (snap) => {
-        if (!snap.exists()) setGone(true);
+        // 선생님이 지우거나 보관한 학생은 들어와 있던 화면에서도 내보낸다
+        if (!snap.exists() || !isActiveStudent(snap.data())) setGone(true);
         else setStudent({ id: snap.id, ...snap.data() });
       }
     );
@@ -66,7 +72,7 @@ export default function StudentLayout() {
       where('studentId', '==', session.studentId),
       where('status', '==', 'active')
     );
-    return onSnapshot(q, (s) => setSavings(s.docs.map((d) => d.data())));
+    return onSnapshot(q, (s) => setSavings(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
   }, [session?.classId, session?.studentId]);
 
   useEffect(() => {
@@ -77,6 +83,12 @@ export default function StudentLayout() {
     );
     return onSnapshot(q, (s) => setLoans(s.docs.map((d) => ({ id: d.id, ...d.data() }))));
   }, [session?.classId, session?.studentId]);
+
+  // 3D 방·용사 화면은 따로 받는 파일이라, 첫 화면이 뜬 뒤 한가할 때 미리 받아 둔다
+  useEffect(() => {
+    const timer = setTimeout(preloadStudentPages, 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!session || gone) {
@@ -98,30 +110,31 @@ export default function StudentLayout() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto min-h-screen pb-40">
-      <header className="m-3 mb-4 rounded-3xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-400 text-white shadow-lg px-5 py-3 flex items-center gap-3 relative overflow-hidden">
-        <span className="absolute -right-3 -top-4 text-6xl opacity-20 select-none">🏫</span>
-        <span className="text-3xl drop-shadow">{student.avatar?.base || '🙂'}</span>
-        <div className="leading-tight">
-          <div className="text-lg">{student.name}</div>
-          <div className="text-xs text-white/70">🏫 {klass.name}</div>
+    <div className="s-page max-w-3xl mx-auto min-h-screen pb-40">
+      {/* 머리줄: 누구 통장인지와 총자산만. 종이 위에 선 하나로 나눈다. */}
+      <header className="stu-header mx-4 mb-4 flex items-center gap-3 border-b border-gray-300 py-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-white border border-gray-200 text-2xl leading-none">{student.avatar?.base || '🙂'}</span>
+        <div className="min-w-0 leading-tight">
+          <div className="text-lg font-bold truncate">{student.name}</div>
+          <div className="text-xs text-gray-500 truncate">{klass.name}</div>
         </div>
-        <div className="ml-auto bg-white/20 backdrop-blur rounded-2xl px-4 py-1.5 relative text-right leading-tight">
-          <div className="text-[10px] text-white/70">🏆 총자산</div>
-          <div className="tabular-nums">{fmt(Math.floor(Number(totalAssets) || 0))} <span className="text-xs">{klass.currency}</span></div>
+        <div className="ml-auto text-right leading-tight">
+          <div className="text-[11px] text-gray-500">총자산</div>
+          <div className="text-lg font-bold">{fmt(Math.floor(Number(totalAssets) || 0))} <span className="text-xs font-medium text-gray-500">{klass.currency}</span></div>
         </div>
         <button
           onClick={() => { saveSession(null); navigate('/'); }}
-          className="text-xs text-white/60 underline relative"
+          className="ml-1 rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs text-gray-600 hover:bg-white"
         >
           나가기
         </button>
+        <ThemeSwitch />
       </header>
 
       {currentEvents.length > 0 && (
         <div className="mx-3 mb-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 shadow-sm overflow-hidden">
           <div className="flex items-center gap-2 px-3 py-2 text-xs font-bold">
-            <span className="relative z-10 shrink-0 rounded-full bg-amber-400 px-2 py-1 text-white shadow-sm">📢 이벤트 발생</span>
+            <span className="relative z-10 shrink-0 rounded-full bg-amber-600 px-2 py-1 text-white shadow-sm">이벤트 발생</span>
             <div className="relative min-w-0 flex-1 overflow-hidden whitespace-nowrap">
               <div className="event-ticker-track">
                 {currentEvents.map((event) => (
@@ -140,23 +153,26 @@ export default function StudentLayout() {
         <Outlet context={{ klass, student, session, loans, savings, market }} />
       </main>
 
-      <nav className="fixed bottom-3 inset-x-0 px-3 z-40" aria-label="학생 메뉴">
-        <div className="student-bottom-nav max-w-3xl mx-auto grid grid-cols-7 gap-1 bg-white/95 backdrop-blur rounded-3xl shadow-xl border border-purple-100 p-1.5">
-          {NAV.map(([to, icon, label, end]) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                `min-w-0 py-1.5 text-center rounded-2xl transition ${
-                  isActive ? 'bg-gradient-to-b from-indigo-500 to-purple-500 text-white shadow' : 'text-gray-400 hover:bg-purple-50'
-                }`
-              }
-            >
-              <div className="text-xl leading-none pt-1">{icon}</div>
-              <div className="text-[10px] pb-0.5 leading-tight">{label}</div>
-            </NavLink>
-          ))}
+      <nav className="stu-nav fixed bottom-0 inset-x-0 z-40 border-t border-gray-300 bg-white" aria-label="학생 메뉴">
+        <div className="student-bottom-nav max-w-3xl mx-auto grid grid-cols-7 gap-0.5 p-1.5">
+          {NAV.map(([to, icon, label, end]) => {
+            // 아래 화면(예: 용사 상점)에서도 켜 두되, 더 정확한 메뉴(친구 대결·보스레이드)가 있으면 그쪽만 켠다
+            const under = (path) => pathname === path || pathname.startsWith(path + '/');
+            const active = end ? pathname === to : under(to) && !NAV.some(([other]) => other !== to && other.startsWith(to + '/') && under(other));
+            return (
+              <Link
+                key={to}
+                to={to}
+                aria-current={active ? 'page' : undefined}
+                className={`min-w-0 rounded-lg py-1.5 text-center transition-colors ${
+                  active ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                <Icon name={icon} size={20} className="mx-auto" />
+                <div className="mt-0.5 text-[11px] leading-tight truncate">{label}</div>
+              </Link>
+            );
+          })}
         </div>
       </nav>
       <FeatureGuideModal role="student" />

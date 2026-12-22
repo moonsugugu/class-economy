@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
-import { doc, runTransaction, increment } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, increment } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import {
@@ -9,7 +9,7 @@ import {
 } from '../../lib/hero';
 import HeroCardVisual from '../../components/HeroCardVisual.jsx';
 import { HeroItemVisual, HeroRarityBadge } from '../../components/HeroItemVisual.jsx';
-import { itemPrice, pricePolicyLabel } from '../../lib/pricing';
+import { itemPrice, pricePolicyLabel, refundBase } from '../../lib/pricing';
 import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
 
 export default function HeroShopPage() {
@@ -74,7 +74,7 @@ export default function HeroShopPage() {
     try {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data();
-        const settings = { ...klass, ...((await tx.get(doc(db, 'classes', klass.id))).data() || {}) };
+        const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
         const currentPrice = itemPrice(item.price, settings);
         const tax = taxForPart(currentPrice, settings, 'item').tax;
         const total = currentPrice + tax;
@@ -99,7 +99,7 @@ export default function HeroShopPage() {
           }, { merge: true });
         }
       });
-      flash('ok', `🛒 '${item.name}' 구매 완료!`);
+      flash('ok', `'${item.name}' 구매 완료!`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -124,7 +124,7 @@ export default function HeroShopPage() {
           rpg: { ...current, shop: { date: today, refreshes: used + 1 } },
         });
       });
-      flash('ok', `🔄 상점이 새로고침됐어요! 오늘 ${refreshes + 1}/${HERO_SHOP_REFRESH_LIMIT}회 사용`);
+      flash('ok', `상점이 새로고침됐어요! 오늘 ${refreshes + 1}/${HERO_SHOP_REFRESH_LIMIT}회 사용`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -145,7 +145,7 @@ export default function HeroShopPage() {
         else next.equipment[item.slot] = item.id;
         tx.update(studentRef, { rpg: next });
       });
-      flash('ok', `✨ ${item.name} 장착 완료!`);
+      flash('ok', `${item.name} 장착 완료!`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -160,7 +160,7 @@ export default function HeroShopPage() {
       return;
     }
     const enhancement = heroEnhancementFor(hero, item.id);
-    const refundPrice = Math.floor((costOf(item) + enhancement.invested) * 0.5);
+    const refundPrice = Math.floor((refundBase(item.price, klass) + enhancement.invested) * 0.5);
     if (!confirm(`'${item.name}'을(를) ${refundPrice}${klass.currency}에 환불할까요?`)) return;
     refundBusyRef.current = true;
     setBusyId(item.id);
@@ -169,8 +169,8 @@ export default function HeroShopPage() {
       await runTransaction(db, async (tx) => {
         const s = (await tx.get(studentRef)).data();
         const current = normalizeHero(s.rpg);
-        const settings = { ...klass, ...((await tx.get(doc(db, 'classes', klass.id))).data() || {}) };
-        const currentPrice = itemPrice(item.price, settings);
+        const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
+        const currentPrice = refundBase(item.price, settings);
         const currentEnhancement = heroEnhancementFor(current, item.id);
         refundResult = Math.floor((currentPrice + currentEnhancement.invested) * 0.5);
         if (!current.owned.includes(item.id)) throw new Error('환불할 아이템을 찾지 못했어요.');
@@ -189,7 +189,7 @@ export default function HeroShopPage() {
         if (item.slot === 'pet' && next.pet === item.id) next.pet = null;
         tx.update(studentRef, { cash: (s.cash || 0) + refundResult, rpg: next });
       });
-      flash('ok', `♻️ ${item.name} 환불 완료! 50%를 돌려받았어요.`);
+      flash('ok', `${item.name} 환불 완료! 50%를 돌려받았어요.`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -214,7 +214,7 @@ export default function HeroShopPage() {
     return (
       <div
         key={item.id}
-        className={`hero-shop-card relative overflow-hidden rounded-3xl border-2 p-4 text-center shadow-lg transition hover:-translate-y-0.5 ${rarity ? `hero-shop-rarity-${item.rarity}` : 'hero-shop-character'} ${owned ? 'ring-2 ring-emerald-300 ring-offset-2' : ''} ${!available ? 'opacity-70' : ''}`}
+        className={`hero-shop-card relative overflow-hidden rounded-3xl border p-4 text-center shadow-lg transition ${rarity ? `hero-shop-rarity-${item.rarity}` : 'hero-shop-character'} ${owned ? 'ring-2 ring-emerald-300 ring-offset-2' : ''} ${!available ? 'opacity-70' : ''}`}
       >
         {rarity && <div className="absolute right-3 top-3 h-2 w-2 rounded-full" style={{ background: rarity.accent, boxShadow: `0 0 12px ${rarity.accent}` }} />}
         <HeroItemVisual item={item} size={96} className="mx-auto mb-2" />
@@ -227,7 +227,7 @@ export default function HeroShopPage() {
           {item.slot === 'pet' ? <>보스전 크리티컬 {item.critChance}% · 치명타 시 2배</> : <>전투력 +{item.power}</>}
         </div>
         {formatHeroSpecialStats(item).map((stat) => (
-          <div key={stat} className="hero-shop-item-effect text-[10px] leading-tight text-fuchsia-500 whitespace-normal break-words">✦ {stat}</div>
+          <div key={stat} className="hero-shop-item-effect text-[10px] leading-tight text-fuchsia-500 whitespace-normal break-words">{stat}</div>
         ))}
         <div className="hero-shop-item-price text-xs text-amber-600 mb-2">{fmt(total)} {klass.currency}</div>
         {tax > 0 && <div className="hero-shop-item-tax text-[10px] text-gray-400 mb-1">상품 {fmt(price)} + 세금 {fmt(tax)}</div>}
@@ -241,10 +241,10 @@ export default function HeroShopPage() {
               {equipped ? '장착 중 ✓' : '장착하기'}
             </button>
             {equipped ? (
-              <span className="block text-[10px] leading-tight text-gray-400">🔒 다른 {slotLabelOf(item)} 장착 후 환불 가능</span>
+              <span className="block text-[10px] leading-tight text-gray-400">다른 {slotLabelOf(item)} 장착 후 환불 가능</span>
             ) : (
               <button onClick={() => refund(item)} disabled={busyId === item.id} className="text-xs text-rose-500 underline">
-                50% 환불 ({fmt(Math.floor((price + enhancement.invested) * 0.5))})
+                50% 환불 ({fmt(Math.floor((refundBase(item.price, klass) + enhancement.invested) * 0.5))})
               </button>
             )}
           </div>
@@ -252,7 +252,7 @@ export default function HeroShopPage() {
           <button
             onClick={() => buy(item)}
             disabled={busyId === item.id || locked || !available || student.cash < total}
-            className="w-full rounded-xl py-1.5 text-sm text-white bg-amber-400 hover:bg-amber-500 disabled:bg-gray-300"
+            className="w-full rounded-xl py-1.5 text-sm text-white bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300"
           >
             {locked ? '캐릭터 먼저 구매' : available ? '구매하기' : '오늘 상점에 없음'}
           </button>
@@ -265,37 +265,37 @@ export default function HeroShopPage() {
     <div className="space-y-4">
       <div className="flex items-center gap-3">
         <div>
-          <h2 className="text-2xl text-amber-600">🛒 용사키우기 상점</h2>
+          <h2 className="text-2xl">용사키우기 상점</h2>
       <p className="text-sm text-gray-400">모든 아이템은 카드 실루엣으로 성장하고, 장착한 장비의 패시브 효과가 전투에 반영돼요.</p>
         </div>
         <Link to="/student/hero" className="ml-auto text-sm text-indigo-500 underline">← 용사 화면</Link>
       </div>
       <div className="flex gap-2">
-        <button onClick={() => changeView('inventory')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'inventory' ? 'bg-emerald-500 text-white' : 'bg-white text-gray-500'}`}>📦 내 인벤토리 ({inventoryItems.length})</button>
+        <button onClick={() => changeView('inventory')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'inventory' ? 'bg-emerald-500 text-white' : 'bg-white text-gray-500'}`}>내 인벤토리 ({inventoryItems.length})</button>
         <button onClick={() => changeView('shop')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'shop' ? 'bg-indigo-500 text-white' : 'bg-white text-gray-500'}`}>오늘 상점</button>
         <button onClick={() => changeView('catalog')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'catalog' ? 'bg-indigo-500 text-white' : 'bg-white text-gray-500'}`}>전체 20단계 도감</button>
       </div>
       {view === 'inventory' && (
         <div className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          📦 구매한 아이템만 모아 두었어요. 장착하거나 구매가의 50%로 환불할 수 있어요. 장착 중인 아이템은 같은 부위의 다른 장비를 장착한 뒤 환불할 수 있고, 강화한 아이템은 누적 강화 투자액도 환불가에 포함돼요.
+          구매한 아이템만 모아 두었어요. 장착하거나 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요. 장착 중인 아이템은 같은 부위의 다른 장비를 장착한 뒤 환불할 수 있고, 강화한 아이템은 누적 강화 투자액도 환불가에 포함돼요.
         </div>
       )}
       <div className="rounded-2xl bg-amber-50 text-amber-700 px-4 py-3 text-sm flex items-center gap-2 flex-wrap">
         <span>내 현금: <b>{fmt(student.cash)} {klass.currency}</b> · {pricePolicyLabel(klass, klass.currency)} · 구매 후 장착해야 패시브가 적용돼요.</span>
-        <button onClick={refreshShop} disabled={!!busyId || refreshes >= HERO_SHOP_REFRESH_LIMIT} className="ml-auto rounded-xl px-3 py-1.5 bg-amber-500 text-white disabled:bg-gray-300">
-          🔄 상점 새로고침 ({refreshes}/{HERO_SHOP_REFRESH_LIMIT})
+        <button onClick={refreshShop} disabled={!!busyId || refreshes >= HERO_SHOP_REFRESH_LIMIT} className="ml-auto rounded-xl px-3 py-1.5 bg-amber-600 text-white disabled:bg-gray-300">
+          상점 새로고침 ({refreshes}/{HERO_SHOP_REFRESH_LIMIT})
         </button>
       </div>
       {msg && <div className={`rounded-2xl px-4 py-3 ${msg.type === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'}`}>{msg.text}</div>}
 
       <section>
-        <h3 className="text-lg text-gray-600 mb-2">🧙 캐릭터 선택</h3>
+        <h3 className="text-lg text-gray-600 mb-2">캐릭터 선택</h3>
         <div className="grid grid-cols-2 gap-3">
           {characters.filter((item) => view !== 'inventory' || hero.owned.includes(item.id)).map((item) => {
             const previewHero = { ...hero, character: item.id };
             const equipped = hero.character === item.id;
             return (
-              <div key={item.id} className="hero-shop-card hero-shop-character relative overflow-hidden rounded-3xl border-2 p-4 text-center shadow-lg">
+              <div key={item.id} className="hero-shop-card hero-shop-character relative overflow-hidden rounded-3xl border p-4 text-center shadow-lg">
                 <HeroCardVisual hero={previewHero} size={150} />
                 <HeroItemVisual item={item} size={58} className="mx-auto -mt-7 border-white" />
                 <div className="hero-shop-item-name text-sm text-gray-700 mt-2 whitespace-normal break-words leading-tight">{item.name}</div>
@@ -305,13 +305,13 @@ export default function HeroShopPage() {
                   <div className="space-y-1">
                     <button onClick={() => equip(item)} disabled={busyId === item.id} className="w-full rounded-xl py-1.5 text-sm bg-indigo-100 text-indigo-600">{equipped ? '장착 중 ✓' : '장착하기'}</button>
                     {equipped ? (
-                      <span className="block text-[10px] leading-tight text-gray-400">🔒 다른 캐릭터 장착 후 환불 가능</span>
+                      <span className="block text-[10px] leading-tight text-gray-400">다른 캐릭터 장착 후 환불 가능</span>
                     ) : (
                       <button onClick={() => refund(item)} disabled={busyId === item.id} className="text-xs text-rose-500 underline">50% 환불</button>
                     )}
                   </div>
                 ) : (
-                <button onClick={() => buy(item)} disabled={busyId === item.id || student.cash < costOf(item) + taxForPart(costOf(item), klass, 'item').tax} className="w-full rounded-xl py-1.5 text-sm text-white bg-amber-400 hover:bg-amber-500 disabled:bg-gray-300">구매하기</button>
+                <button onClick={() => buy(item)} disabled={busyId === item.id || student.cash < costOf(item) + taxForPart(costOf(item), klass, 'item').tax} className="w-full rounded-xl py-1.5 text-sm text-white bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300">구매하기</button>
                 )}
               </div>
             );
@@ -320,7 +320,7 @@ export default function HeroShopPage() {
       </section>
 
       <div className="hero-shop-guide rounded-3xl px-4 py-3">
-        <div className="hero-shop-guide-title">CARD RPG LOADOUT</div>
+        <div className="hero-shop-guide-title">장비 효과 안내</div>
         <div className="hero-shop-guide-grid">
           <span><b>6단계 이상</b><small>장비 패시브 개방</small></span>
           <span><b>장착 중인 장비</b><small>전투력·승률·보스 피해에 반영</small></span>
@@ -330,7 +330,7 @@ export default function HeroShopPage() {
 
       <section>
         <div className="mb-2 flex items-center gap-2">
-          <h3 className="text-lg text-fuchsia-600">🐾 {HERO_PET_SLOT[1]} 상점</h3>
+          <h3 className="text-lg">{HERO_PET_SLOT[1]} 상점</h3>
           <span className="text-xs text-gray-400">1단계 5% · 20단계 80% 보스전 크리티컬</span>
         </div>
         <p className="mb-2 rounded-2xl bg-fuchsia-50 px-3 py-2 text-xs text-fuchsia-700">

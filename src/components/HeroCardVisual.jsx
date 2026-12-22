@@ -1,5 +1,5 @@
 import { HERO_GRADE_VISUALS, HERO_ITEM_MAP, HERO_RARITIES, normalizeHero } from '../lib/hero';
-import arenaBackground from '../assets/hero-card-arena.png';
+import arenaBackground from '../assets/hero-card-arena.webp';
 import { HeroPetVisual } from './HeroItemVisual.jsx';
 import HeroLoadoutLayers from './HeroLoadoutLayers.jsx';
 

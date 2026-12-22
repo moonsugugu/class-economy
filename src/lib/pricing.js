@@ -25,6 +25,11 @@ export function itemPrice(basePrice, klass = {}) {
   return Math.max(0, Math.round(base + policy.value));
 }
 
+/** 환불 계산의 기준가. 물가가 오른 만큼은 빼고, 할인 중이면 할인된 값을 써요. */
+export function refundBase(basePrice, klass = {}) {
+  return Math.min(itemPrice(basePrice, klass), Math.max(0, Number(basePrice) || 0));
+}
+
 export function pricePolicyLabel(klass = {}, currency = '포인트') {
   const policy = pricePolicy(klass);
   if (!policy.value) return '현재 물가 조정 없음';
