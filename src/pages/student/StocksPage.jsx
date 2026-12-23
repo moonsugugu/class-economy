@@ -270,7 +270,7 @@ export default function StocksPage() {
 
           {/* 내 보유 주식 */}
           {holdings.length > 0 && (
-            <div className="bg-white rounded-3xl shadow p-5">
+            <div data-tour="s-stocks" className="bg-white rounded-3xl shadow p-5">
               <div className="flex justify-between items-center mb-2 flex-wrap gap-2">
                 <h3 className="text-lg">내 주식</h3>
                 <div className="text-blue-600 tabular-nums text-sm">
@@ -321,12 +321,12 @@ export default function StocksPage() {
                   className="w-full flex items-center gap-2 py-2 border-b border-gray-100 text-left hover:bg-blue-50/50 rounded-lg px-1"
                 >
                   <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[s.market] || '우리 반'}</span>
-                  <span className="flex-1">{s.name}</span>
-                  <Spark data={s.history} up={pct >= 0} />
-                  <span className="w-40 text-right tabular-nums text-sm whitespace-nowrap">
-                    {priceLabel(s)} <span className="text-[11px] text-gray-400 font-normal">{classPriceLabel(s)}</span>
+                  <span className="flex-1 min-w-0 break-keep">{s.name}</span>
+                  <span className="hidden sm:block shrink-0"><Spark data={s.history} up={pct >= 0} /></span>
+                  <span className="sm:w-40 shrink-0 text-right tabular-nums text-sm whitespace-nowrap">
+                    {priceLabel(s)} <span className="block sm:inline text-[11px] text-gray-400 font-normal">{classPriceLabel(s)}</span>
                   </span>
-                  <span className={`w-16 text-right text-sm tabular-nums ${pct > 0 ? 'text-red-500' : pct < 0 ? 'text-blue-500' : 'text-gray-400'}`}>
+                  <span className={`w-14 sm:w-16 shrink-0 text-right text-sm tabular-nums ${pct > 0 ? 'text-red-500' : pct < 0 ? 'text-blue-500' : 'text-gray-400'}`}>
                     {pct > 0 ? '▲' : pct < 0 ? '▼' : '−'}{Math.abs(pct).toFixed(1)}%
                   </span>
                 </button>

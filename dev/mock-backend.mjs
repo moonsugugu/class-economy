@@ -3,15 +3,13 @@
 //   node dev/mock-backend.mjs            지연 없이
 //   node dev/mock-backend.mjs --delay 400   운영처럼 응답을 0.4초 늦게
 //   node dev/mock-backend.mjs --memory      파일에 저장하지 않음(자동 시험용)
-// 동작은 2026-12-23 운영 서버에서 확인한 것과 같게 맞췄다:
-//   update 는 없는 문서도 만든다 · 객체 값은 통째로 바꾸지 않고 깊게 합친다 · 점 표기는 중첩 필드
-//   set(merge 없음)은 통째 교체 · 같은 requestId 는 한 번만 처리 · reads 버전이 다르면 409
-//   합쳐지는 객체 안의 {__op:'delete'} 는 그 키를 지운다 · 없던 칸에 넣는 객체 안의 연산은 글자 그대로 저장된다
-//   reads 로 버전을 확인한 문서에 연산이 여러 개면 저마다 처음 내용 위에 계산되어 마지막 것만 남는다
+// 저장 계산(합치기·버전 확인)은 src/demo/docstore.js 에 있다 — 첫 화면 「미리보기」도 같은 것을 쓴다.
+// 여기서 더하는 것: 같은 requestId 는 한 번만 처리 · 바뀐 문서를 WebSocket 으로 알림
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createStore } from '../src/demo/docstore.js';
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : fallback; };
 const PORT = Number(arg('--port', 3100));
@@ -28,34 +26,7 @@ const sockets = new Set(); // { socket, scope }
 const done = new Map();    // requestId → 응답(같은 요청은 한 번만 처리)
 const stats = { get: 0, query: 0, commit: 0 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const isPlain = (v) => v && typeof v === 'object' && !Array.isArray(v);
-const record = (path) => { const d = docs.get(path); return d ? { id: path.split('/').pop(), path, data: d.data, version: d.version } : null; };
-
-function merge(current, value, parent, key) {
-  if (isPlain(value) && value.__op) {
-    if (value.__op === 'delete') return void delete parent[key];
-    if (value.__op === 'increment') parent[key] = (Number(current) || 0) + Number(value.value);
-    if (value.__op === 'serverTimestamp') parent[key] = Date.now();
-    if (value.__op === 'arrayUnion') parent[key] = [...(Array.isArray(current) ? current : []), ...value.values.filter((v) => !(current || []).includes(v))];
-    if (value.__op === 'arrayRemove') parent[key] = (Array.isArray(current) ? current : []).filter((v) => !value.values.includes(v));
-    return;
-  }
-  if (!isPlain(value) || !isPlain(current)) return void (parent[key] = value);
-  for (const [k, v] of Object.entries(value)) merge(parent[key][k], v, parent[key], k);
-}
-function applyOperation(op, pinned) {
-  if (op.type === 'delete') { docs.delete(op.path); return { type: 'document', action: 'delete', path: op.path }; }
-  const old = pinned.has(op.path) ? pinned.get(op.path) : docs.get(op.path);
-  const box = { data: op.type === 'set' && !op.merge ? {} : structuredClone(old?.data || {}) };
-  for (const [field, value] of Object.entries(op.data || {})) {
-    const parts = op.type === 'update' ? field.split('.') : [field];
-    let parent = box.data;
-    for (const part of parts.slice(0, -1)) { if (!isPlain(parent[part])) parent[part] = {}; parent = parent[part]; }
-    merge(parent[parts.at(-1)], value, parent, parts.at(-1));
-  }
-  docs.set(op.path, { data: box.data, version: (old?.version || 0) + 1 });
-  return { type: 'document', action: 'upsert', path: op.path, record: record(op.path) };
-}
+const store = createStore(docs);
 
 function frame(text) {
   const payload = Buffer.from(text);
@@ -82,11 +53,10 @@ const server = createServer(async (req, res) => {
   if (url.pathname === '/__test/drop-sockets') { for (const s of sockets) s.socket.destroy(); return send(200, { ok: true }); }
   if (url.pathname === '/__test/slow') { slow.query = Number(url.searchParams.get('query')) || 0; slow.socket = Number(url.searchParams.get('socket')) || 0; return send(200, { ok: true }); }
   if (url.pathname === '/__test/reset') { docs.clear(); done.clear(); save(); return send(200, { ok: true }); }
-  if (url.pathname === '/v1/documents/doc') { stats.get++; const r = record(url.searchParams.get('path')); return r ? send(200, r) : send(404, { error: 'not_found' }); }
+  if (url.pathname === '/v1/documents/doc') { stats.get++; const r = store.record(url.searchParams.get('path')); return r ? send(200, r) : send(404, { error: 'not_found' }); }
   if (url.pathname === '/v1/documents/query') {
     stats.query++;
-    const prefix = `${url.searchParams.get('collection')}/`;
-    const found = [...docs.keys()].filter((p) => p.startsWith(prefix) && !p.slice(prefix.length).includes('/')).map(record); // 읽은 시점의 내용
+    const found = store.list(url.searchParams.get('collection')); // 읽은 시점의 내용
     const wait = slow.query; slow.query = 0;
     await sleep(wait);
     return send(200, found);
@@ -96,9 +66,9 @@ const server = createServer(async (req, res) => {
     let raw = ''; for await (const chunk of req) raw += chunk;
     const { requestId, reads = [], operations = [] } = JSON.parse(raw);
     if (done.has(requestId)) return send(200, done.get(requestId));
-    if (reads.some((r) => (docs.get(r.path)?.version ?? null) !== (r.version ?? null))) return send(409, { error: 'bad_request' });
-    const pinned = new Map(reads.map((r) => [r.path, docs.get(r.path)]));
-    const out = { results: operations.map((op) => applyOperation(op, pinned)), waitMs: 0, recommendedDelayMs: 0 };
+    const results = store.commit(reads, operations);
+    if (!results) return send(409, { error: 'bad_request' });
+    const out = { results, waitMs: 0, recommendedDelayMs: 0 };
     done.set(requestId, out);
     save();
     out.results.forEach(broadcast);

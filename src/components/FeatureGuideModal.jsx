@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import Icon from './Icon.jsx';
+import { DEMO } from '../lib/demo.js';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -144,6 +145,7 @@ export default function FeatureGuideModal({ role }) {
   const content = GUIDE_CONTENT[role] || GUIDE_CONTENT.student;
 
   useEffect(() => {
+    if (DEMO) return; // 미리보기에는 화면을 짚어 주는 안내가 따로 있다
     try {
       const hiddenUntil = Number(localStorage.getItem(guideKey(role)) || 0);
       if (hiddenUntil <= Date.now()) setOpen(true);

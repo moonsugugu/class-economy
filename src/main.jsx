@@ -6,6 +6,7 @@ import { AppProvider } from './context/AppContext.jsx';
 import './index.css';
 import './themes/themes.css';
 import { applyTheme, currentTheme } from './lib/theme.js';
+import { DEMO, DEMO_BASE } from './lib/demo.js';
 
 applyTheme(currentTheme()); // 고른 테마의 글꼴을 받는다
 
@@ -20,7 +21,8 @@ window.addEventListener('vite:preloadError', (event) => {
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
+    {/* 미리보기는 주소 앞에 /preview 가 붙는다. 화면 안의 이동(/teacher, /student/shop …)은 그 아래에서 그대로 돈다. */}
+    <BrowserRouter basename={DEMO ? DEMO_BASE : undefined}>
       <AppProvider>
         <App />
       </AppProvider>

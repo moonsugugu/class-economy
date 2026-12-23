@@ -1,6 +1,7 @@
-import { Suspense } from 'react';
+import { Suspense, lazy, useEffect } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { isConfigured } from './firebase';
+import { DEMO } from './lib/demo.js';
 import Landing from './pages/Landing.jsx';
 import StudentLayout from './pages/student/StudentLayout.jsx';
 import MyPage from './pages/student/MyPage.jsx';
@@ -16,6 +17,14 @@ import LotteryPage from './pages/student/LotteryPage.jsx';
 import {
   TeacherDashboard, RoomPage, VisitPage, HeroPage, HeroShopPage, HeroDuelPage, BossRaidPage, DemoRoom,
 } from './lazyPages.js';
+
+// 미리보기 띠와 안내는 미리보기에서만 받는다
+const DemoTour = lazy(() => import('./demo/Tour.jsx'));
+/** 미리보기에서 「첫 화면으로」·「나가기」·「로그아웃」을 누르면 여기로 온다: 진짜 첫 화면을 새로 받아 가짜 자료를 버린다. */
+function LeaveDemo() {
+  useEffect(() => { window.location.replace('/'); }, []);
+  return null;
+}
 
 const Loading = () => <div className="py-20 text-center text-gray-400">불러오는 중...</div>;
 
@@ -49,11 +58,12 @@ function SetupGuide() {
 }
 
 export default function App() {
-  if (!isConfigured) return <SetupGuide />;
+  if (!isConfigured && !DEMO) return <SetupGuide />;
   return (
     <Suspense fallback={<Loading />}>
+    {DEMO && <DemoTour />}
     <Routes>
-      <Route path="/" element={<Landing />} />
+      <Route path="/" element={DEMO ? <LeaveDemo /> : <Landing />} />
       <Route path="/teacher" element={<TeacherDashboard />} />
       <Route path="/student" element={<StudentLayout />}>
         <Route index element={<MyPage />} />

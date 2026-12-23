@@ -9,6 +9,7 @@ import { useApp } from '../context/AppContext';
 import { isActiveStudent } from '../lib/studentState';
 import Icon from '../components/Icon.jsx';
 import ThemeSwitch from '../components/ThemeSwitch.jsx';
+import { DEMO_BASE } from '../lib/demo.js';
 
 export default function Landing() {
   const navigate = useNavigate();
@@ -198,6 +199,22 @@ export default function Landing() {
           <div className="mt-auto pt-6 text-sm text-gray-500 leading-relaxed">
             선생님은 학급 코드를 만들고 화폐·월급·상점·이율을 관리할 수 있어요.
           </div>
+        </div>
+      </div>
+
+      {/* 로그인 전에 둘러보기: 일반 링크라 페이지를 새로 받는다(주소가 /preview/… 이면 가짜 학급이 켜진다 — lib/demo.js) */}
+      <div className="mt-7 flex w-full max-w-4xl flex-wrap items-center justify-center gap-x-4 gap-y-3 text-center">
+        <p className="text-gray-600">처음이라면 로그인 없이 가짜 학급으로 먼저 둘러보세요.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {[[`${DEMO_BASE}/teacher`, '선생님 화면 미리보기'], [`${DEMO_BASE}/student`, '학생 화면 미리보기']].map(([href, label]) => (
+            <a
+              key={href}
+              href={href}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-gray-800 transition-colors hover:bg-gray-50"
+            >
+              <Icon name="eye" size={18} className="text-gray-500" />{label}
+            </a>
+          ))}
         </div>
       </div>
 

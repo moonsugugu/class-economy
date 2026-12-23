@@ -619,13 +619,12 @@ export function heroDuelExtraCost(attempts) {
 
 // 용사 배틀은 10단계 단위로 기본 보상이 올라갑니다.
 // 일반 보스는 해당 구간의 기본 보상과 같은 금액을 주고, 최종 보스만 10배를 지급합니다.
+// 구간 보상은 기본 보상 × 구간 번호(1~10). 91~100단계도 × 10 이고, 100단계 최종 보스만 그 10배(× 100)다.
 export function heroBattleWinReward(level, boss = false, baseReward = 10) {
   const safeLevel = clamp(Math.floor(Number(level) || 1), 1, 100);
   const tier = Math.ceil(safeLevel / 10);
-  const safeBaseReward = Math.max(0, Math.floor(Number(baseReward) || 0));
-  const normalReward = tier === 10 ? safeBaseReward * 100 : safeBaseReward * tier;
-  if (!boss) return normalReward;
-  return safeLevel === 100 ? normalReward * 10 : normalReward;
+  const normalReward = Math.max(0, Math.floor(Number(baseReward) || 0)) * tier;
+  return boss && safeLevel === 100 ? normalReward * 10 : normalReward;
 }
 
 export function battleConfig(klass = {}) {

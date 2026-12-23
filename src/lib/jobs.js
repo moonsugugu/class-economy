@@ -54,7 +54,7 @@ export const POLL_PRESETS = [
   },
 ];
 
-import { taxOfAmount } from './taxes';
+import { taxOfAmount } from './taxes.js';
 
 /** 총 급여 = 기본 월급 + 직업 수당 */
 export function grossPay(klass, job) {

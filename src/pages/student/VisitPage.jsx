@@ -11,6 +11,7 @@ import RoomScene from '../../three/RoomScene.jsx';
 import { isActiveStudent } from '../../lib/studentState';
 import { SPACE_TABS, spaceConfig, spaceGuestbookLabel, isSpaceUnlocked } from '../../lib/spaces';
 import Icon from '../../components/Icon.jsx';
+import { useFlash } from '../../lib/useFlash';
 
 export default function VisitPage() {
   const { klass, student } = useOutletContext();
@@ -20,7 +21,7 @@ export default function VisitPage() {
   const [space, setSpace] = useState('room');
   const [book, setBook] = useState([]);
   const [text, setText] = useState('');
-  const [msg, setMsg] = useState('');
+  const [msg, flash] = useFlash(3000, '');
   const [writeBusy, setWriteBusy] = useState(false);
   const today = periodKeys().d;
   const rewardState = student.guestbookRewards?.date === today ? student.guestbookRewards : null;
@@ -62,9 +63,8 @@ export default function VisitPage() {
     });
   }, [klass.id, host?.id]);
 
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 3000); };
-
   const toggleLike = async () => {
+    if (host.id === student.id) return flash('내 공간에는 좋아요를 누를 수 없어요.');
     const liked = (host.roomLikes || []).includes(student.id);
     try {
       await updateDoc(doc(db, 'classes', klass.id, 'students', host.id), {

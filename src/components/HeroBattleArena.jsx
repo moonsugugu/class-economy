@@ -15,11 +15,14 @@ export default function HeroBattleArena({ hero, power = 0, monster, phase = 'idl
   const heroAction = phase === 'attack' ? 'attack' : phase === 'charge' ? 'charge' : phase;
   const monsterMotion = phase === 'attack' ? 'battle-monster-attack' : phase === 'win' || phase === 'lose' ? 'battle-monster-hit' : '';
   const showActionFx = phase === 'attack' || phase === 'win' || phase === 'lose';
+  // 보스에게 피해만 준 판은 단계가 넘어가지 않으니 "다음 단계로 전진"이라고 하지 않는다.
+  const bossHit = phase === 'win' && monster.boss && battleFx && !battleFx.bossDefeated;
+  const title = bossHit ? '보스에게 피해를 입혔어요!' : (phaseText[phase] || phaseText.idle);
   return (
     <section className="battle-arena hero-battle-card rounded-[2rem] border border-indigo-300/30 p-4 shadow-xl sm:p-6">
       <div className="mb-3 flex items-center justify-between gap-2">
         <div>
-          <h3 className="text-lg font-bold text-white">{phaseText[phase] || phaseText.idle}</h3>
+          <h3 className="text-lg font-bold text-white">{title}</h3>
         </div>
         <div className="rounded-2xl border border-white/15 bg-slate-950/35 px-3 py-2 text-right text-xs text-indigo-100">
           <div>승리 확률</div>
@@ -79,7 +82,7 @@ export default function HeroBattleArena({ hero, power = 0, monster, phase = 'idl
 
       <div className="mt-4 flex items-center justify-center gap-2 text-xs text-indigo-100">
         <span className={`h-2 w-2 rounded-full ${phase === 'win' ? 'bg-emerald-600' : phase === 'lose' ? 'bg-rose-600' : phase === 'idle' ? 'bg-slate-300' : 'bg-amber-600 animate-pulse'}`} />
-        {phaseText[phase] || phaseText.idle}
+        {title}
       </div>
     </section>
   );

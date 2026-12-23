@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { doc, getDoc, runTransaction } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import { itemPrice, refundBase } from '../../lib/pricing';
+import { studentData, cashOf, roundCash, DAY_CHANGED } from '../../lib/studentState';
 import {
   HERO_ITEM_MAP, HERO_SLOTS, normalizeHero, heroBattlePower, heroBattleProfile,
   monsterForLevel, heroBattleChance, battleConfig, heroDateKey, battleDamage, bossCriticalChance, heroBattleWinReward,
@@ -27,6 +28,10 @@ export default function HeroPage() {
   const [fireworks, setFireworks] = useState(false);
   const [enhancementItemId, setEnhancementItemId] = useState(null);
   const [enhancementBusy, setEnhancementBusy] = useState(false);
+  // 전투 연출을 되돌리는 타이머. 다음 전투를 시작하면 지워서, 앞 전투의 타이머가 새 연출을 끊지 않게 한다.
+  const fxTimers = useRef([]);
+  const clearFx = () => { fxTimers.current.forEach(clearTimeout); fxTimers.current = []; };
+  useEffect(() => clearFx, []);
   const hero = normalizeHero(student.rpg);
   const battleProfile = heroBattleProfile(hero);
   const power = battleProfile.power;
@@ -73,7 +78,7 @@ export default function HeroPage() {
     setBusy(true);
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const current = normalizeHero(s.rpg);
         const cost = current.nameChangeCount > 0 ? 1000 : 0;
         if (cost > previewCost) throw new Error('이름 변경 상태가 바뀌었어요. 다시 시도해 주세요.');
@@ -106,7 +111,7 @@ export default function HeroPage() {
     try {
       let result;
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data() || {};
+        const s = studentData(await tx.get(studentRef));
         const current = normalizeHero(s.rpg);
         const item = HERO_ITEM_MAP[enhancementItem.id];
         const currentEnhancement = heroEnhancementFor(current, item.id);
@@ -135,7 +140,7 @@ export default function HeroPage() {
           specialAbility,
         };
         tx.update(studentRef, {
-          cash: (Number(s.cash) || 0) - cost,
+          cash: roundCash(cashOf(s) - cost),
           rpg: {
             ...current,
             enhancements: { ...current.enhancements, [item.id]: nextEnhancement },
@@ -162,12 +167,19 @@ export default function HeroPage() {
       setMsg({ type: 'err', text: '먼저 용사키우기 상점에서 남자 또는 여자 용사를 구매해 주세요.' });
       return;
     }
+    // 화면을 켜 둔 채 날짜가 바뀌면 어제 횟수로 계산해 추가 비용을 잘못 낸다. 안내를 띄우면 오늘 날짜로 다시 그려진다.
+    if (heroDateKey() !== today) {
+      setMsg({ type: 'err', text: DAY_CHANGED });
+      return;
+    }
     const needsExtraAttempt = usedToday >= config.limit;
     if (needsExtraAttempt && !window.confirm(
       `오늘 기본 도전 ${config.limit}회를 모두 사용했어요.\n` +
       `이번 추가 도전에는 ${extraCostPreview}${klass.currency}를 지불하고 도전할까요?`
     )) return;
     setBusy(true);
+    clearFx();
+    setFireworks(false);
     setBattlePhase('charge');
     const roll = Math.random();
     try {
@@ -175,7 +187,7 @@ export default function HeroPage() {
       setBattlePhase('attack');
       let battleResult;
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const settings = battleConfig((await getDoc(classRef)).data() || klass);
         const current = normalizeHero(s.rpg);
         const level = current.clearedLevel + 1;
@@ -251,17 +263,15 @@ export default function HeroPage() {
       });
       setBattleFx(battleResult);
       setBattlePhase(battleResult.won ? 'win' : 'lose');
-      setTimeout(() => setBattlePhase('idle'), 2800);
-      if (battleResult.won) {
+      fxTimers.current.push(setTimeout(() => setBattlePhase('idle'), 2800));
+      // 폭죽은 단계가 실제로 넘어갔을 때만. 보스에게 피해만 준 판은 아직 이긴 것이 아니다.
+      if (battleResult.won && battleResult.bossDefeated) {
         setFireworks(true);
-        setTimeout(() => setFireworks(false), 3000);
+        fxTimers.current.push(setTimeout(() => setFireworks(false), 3000));
       }
       const costText = battleResult.extraCost > 0
         ? ` 추가 도전 비용 ${fmt(battleResult.extraCost)}${klass.currency}를 냈어요.`
         : '';
-      setMsg(battleResult.won
-        ? { type: 'ok', text: `${battleResult.monster.name}을(를) 물리쳤어요! ${fmt(battleResult.reward)}${klass.currency}를 받았어요.${costText} (${battleResult.attempt}/${battleResult.limit}회)` }
-        : { type: 'err', text: `아쉽게 졌어요. 승리 확률은 ${Math.round(battleResult.chance * 100)}%였어요. ${battleResult.reward > 0 ? `${fmt(battleResult.reward)}${klass.currency}를 받았어요.` : '패배 보상은 0이에요.'}${costText} (${battleResult.attempt}/${battleResult.limit}회)` });
       if (battleResult.won && battleResult.monster.boss) {
         setMsg({
           type: 'ok',
@@ -272,6 +282,10 @@ export default function HeroPage() {
             (battleResult.extraCost > 0 ? ' · 추가 도전 비용 ' + fmt(battleResult.extraCost) + klass.currency : '') +
             ' (' + battleResult.attempt + '/' + battleResult.limit + '회)',
         });
+      } else {
+        setMsg(battleResult.won
+          ? { type: 'ok', text: `${battleResult.monster.name}을(를) 물리쳤어요! ${fmt(battleResult.reward)}${klass.currency}를 받았어요.${costText} (${battleResult.attempt}/${battleResult.limit}회)` }
+          : { type: 'err', text: `아쉽게 졌어요. 승리 확률은 ${Math.round(battleResult.chance * 100)}%였어요. ${battleResult.reward > 0 ? `${fmt(battleResult.reward)}${klass.currency}를 받았어요.` : '패배 보상은 0이에요.'}${costText} (${battleResult.attempt}/${battleResult.limit}회)` });
       }
     } catch (e) {
       setBattlePhase('idle');

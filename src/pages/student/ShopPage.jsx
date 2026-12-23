@@ -92,7 +92,7 @@ export default function ShopPage() {
           {msg.text}
         </div>
       )}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+      <div data-tour="s-shop" className="grid grid-cols-2 sm:grid-cols-3 gap-4">
         {products.map((p) => {
           const soldOut = p.qty <= 0;
           const price = itemPrice(p.price, klass);

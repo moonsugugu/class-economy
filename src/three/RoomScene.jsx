@@ -404,8 +404,8 @@ export default function RoomScene({
         {placingItem && hover && (() => {
           const [r, c] = hover.split('-').map(Number);
           const [w, d] = footprintOf(placingItem, 0);
-          const prevKey = Object.keys(roomMap).find((k) => roomMap[k].id === placing) || null;
-          const ok = canPlaceAt(roomMap, hover, placingItem, 0, prevKey, cols, rows);
+          // 배치는 옮기기가 아니라 하나 더 놓기라서, 같은 물건이 이미 놓인 칸도 막힌 칸으로 본다(저장할 때와 같은 기준).
+          const ok = canPlaceAt(roomMap, hover, placingItem, 0, null, cols, rows);
           return (
             <mesh rotation-x={-Math.PI / 2} position={[cx(c) + w / 2, 0.02, cz(r) + d / 2]}>
               <planeGeometry args={[w, d]} />
@@ -426,9 +426,10 @@ export default function RoomScene({
               key={key}
               position={[cx(c) + w / 2, 0, cz(r) + d / 2]}
               onClick={(e) => {
-                if (e.delta > 4) return;
+                // 배치 중에는 가구를 고르지 않으니 클릭을 바닥까지 흘려보낸다(가구 뒤에 가려진 칸에도 놓을 수 있게).
+                if (e.delta > 4 || placingItem) return;
                 e.stopPropagation();
-                if (!placingItem) onSelectFurniture?.(key);
+                onSelectFurniture?.(key);
               }}
             >
               <group rotation-y={-rot * (Math.PI / 2)}>

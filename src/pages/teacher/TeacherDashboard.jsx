@@ -44,6 +44,7 @@ import FeatureGuideModal from '../../components/FeatureGuideModal.jsx';
 import Icon from '../../components/Icon.jsx';
 import ThemeSwitch from '../../components/ThemeSwitch.jsx';
 import StudentShowcaseTab from './StudentShowcaseTab.jsx';
+import { DEMO } from '../../lib/demo.js';
 
 const card = 'bg-white rounded-3xl shadow p-6';
 const input = 'rounded-xl border border-gray-200 px-3 py-2 focus:border-indigo-400 outline-none';
@@ -139,7 +140,7 @@ export default function TeacherDashboard() {
   }, [classes, classId]);
 
   useEffect(() => {
-    if (klass) localStorage.setItem('ce_teacher_class', klass.id);
+    if (klass && !DEMO) localStorage.setItem('ce_teacher_class', klass.id); // 미리보기의 가짜 학급은 기억하지 않는다
   }, [klass]);
 
   // 미지급 주문 배지
@@ -237,6 +238,7 @@ export default function TeacherDashboard() {
                 <button
                   onClick={() => navigator.clipboard.writeText(klass.code)}
                   title="클릭하면 복사돼요"
+                  data-tour="t-code"
                   className={headBtn + ' tracking-[0.18em]'}
                 >
                   <Icon name="key" size={16} className="text-indigo-200" />{klass.code}
@@ -244,6 +246,7 @@ export default function TeacherDashboard() {
                 <button
                   onClick={() => setShowInvite(true)}
                   title="학생 초대 QR 코드 보기"
+                  data-tour="t-code"
                   className="app-qr inline-flex items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm text-indigo-800 hover:bg-indigo-50 transition-colors"
                 >
                   <Icon name="qr" size={16} />초대 QR
@@ -285,11 +288,12 @@ export default function TeacherDashboard() {
 
       {klass && (
         <>
-          <nav className="teacher-tab-nav mb-5 flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-white p-1.5" aria-label="선생님 메뉴">
+          <nav data-tour="t-tabs" className="teacher-tab-nav mb-5 flex flex-wrap gap-1 rounded-xl border border-gray-200 bg-white p-1.5" aria-label="선생님 메뉴">
             {tabs.map(([id, icon, label]) => (
               <button
                 key={id}
                 onClick={() => setTab(id)}
+                data-tour={`tab-${id}`}
                 aria-current={tab === id ? 'page' : undefined}
                 className={`rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors flex items-center gap-1.5 ${
                   tab === id ? 'bg-indigo-700 text-white' : 'text-gray-600 hover:bg-gray-100'
@@ -630,7 +634,7 @@ function StudentsTab({ klass }) {
 
   return (
     <div className="space-y-4">
-      <div className={card + ' pay-panel space-y-4'}>
+      <div data-tour="t-pay" className={card + ' pay-panel space-y-4'}>
         <div className="flex flex-wrap items-center gap-3">
           <button onClick={paySalary} disabled={paying} className={btn + ' bg-emerald-700 hover:brightness-95 text-lg'}>
             {paying ? '처리 중...' : <>월급 지급 (기본 {fmt(klass.salary)}{klass.currency} + 직업 수당)</>}
@@ -712,7 +716,7 @@ function StudentsTab({ klass }) {
             표의 열 제목을 누르면 해당 기준으로 정렬되고, 같은 열을 다시 누르면 반대 순서로 바뀝니다.
           </span>
         </div>
-        <div className="overflow-hidden rounded-2xl border border-gray-100">
+        <div data-tour="t-list" className="overflow-hidden rounded-2xl border border-gray-100">
           <table className="w-full table-fixed text-left text-[10px] leading-tight">
             <thead>
               <tr className="border-b bg-gray-50 text-gray-400">
@@ -907,7 +911,7 @@ function ShopTab({ klass }) {
   };
 
   return (
-    <div className="space-y-4">
+    <div data-tour="t-shop" className="space-y-4">
       <div className="bg-amber-100 rounded-3xl p-5 flex items-center gap-4 flex-wrap">
         <Icon name="store" size={34} className="text-amber-800" />
         <div className="flex-1 min-w-40">
@@ -1280,7 +1284,7 @@ function AlertsTab({ klass }) {
   };
 
   return (
-    <div className={card}>
+    <div data-tour="t-alerts" className={card}>
       <h3 className="mb-4 text-xl">알림·지급요청</h3>
       {msg && <div className="mb-3 rounded-xl bg-indigo-50 px-3 py-2 text-sm text-indigo-700">{msg}</div>}
       <div className="mb-5 space-y-2">
@@ -1334,7 +1338,7 @@ function AlertsTab({ klass }) {
         {purchases.map((o) => (
           <div
             key={o.id}
-            className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${
+            className={`flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 ${
               o.status === 'pending'
                 ? 'bg-amber-50 border border-amber-200'
                 : o.status === 'rejected'
@@ -1343,7 +1347,7 @@ function AlertsTab({ klass }) {
             }`}
           >
             <span className="text-2xl">{o.emoji || '🎁'}</span>
-            <div className="flex-1">
+            <div className="min-w-[9rem] flex-1">
               <b>{o.studentName}</b> 학생이 <b>{o.productName}</b>을(를) 구매했어요
               <span className="text-sm text-gray-400 ml-2">{fmt(o.price)} {klass.currency}</span>
             </div>
@@ -1361,7 +1365,7 @@ function AlertsTab({ klass }) {
                   disabled={Boolean(busyId)}
                   className="rounded-xl border border-rose-200 px-3 py-2 text-sm text-rose-500 hover:bg-rose-700 hover:text-white disabled:opacity-40"
                 >
-                  ↩️ 구매 반려
+                  구매 반려
                 </button>
               </div>
             ) : (
@@ -1646,7 +1650,7 @@ function StocksTab({ klass }) {
   return (
     <div className="space-y-4">
       {/* 시세 변동 + 남은 횟수 */}
-      <div className={card}>
+      <div data-tour="t-stocks" className={card}>
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-xl">우리 반 주식 시장</h3>
           <button
@@ -1753,7 +1757,7 @@ function StocksTab({ klass }) {
               <button
                 key={s.symbol}
                 onClick={() => { setEdit(s); setEditPrice(String(s.price)); }}
-                className="flex items-center gap-2 border-b border-gray-100 py-2 text-left hover:bg-indigo-50/50 rounded-lg px-1"
+                className="flex min-w-0 items-center gap-2 border-b border-gray-100 py-2 text-left hover:bg-indigo-50/50 rounded-lg px-1"
               >
                 <span className="shrink-0 rounded border border-gray-200 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">{MARKET_LABEL[s.market] || '우리 반'}</span>
                 <span className="flex-1 min-w-0 truncate">{s.name}</span>
@@ -1761,7 +1765,7 @@ function StocksTab({ klass }) {
                   <span className="block">{prices.actual}</span>
                   <span className="block text-[11px] text-indigo-500">({fmt(prices.classValue)} {klass.currency})</span>
                 </span>
-                <span className={`w-20 text-right tabular-nums ${pct > 0 ? 'text-red-500' : pct < 0 ? 'text-blue-500' : 'text-gray-400'}`}>
+                <span className={`w-16 sm:w-20 shrink-0 text-right tabular-nums ${pct > 0 ? 'text-red-500' : pct < 0 ? 'text-blue-500' : 'text-gray-400'}`}>
                   {pct > 0 ? '▲' : pct < 0 ? '▼' : '−'} {Math.abs(pct).toFixed(1)}%
                 </span>
               </button>
@@ -1892,7 +1896,7 @@ function SettingsTab({ klass }) {
   );
 
   return (
-    <form onSubmit={save} className={card + ' w-full space-y-4'}>
+    <form onSubmit={save} data-tour="t-settings" className={card + ' w-full space-y-4'}>
       <h3 className="text-xl">학급 설정</h3>
       {field('학급 이름', 'name')}
       {field('화폐 단위', 'currency', 'text', '예: 미소, 달란트, 별, 포인트 — 자유롭게 정해요.')}

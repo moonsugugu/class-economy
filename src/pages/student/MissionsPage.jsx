@@ -107,7 +107,7 @@ export default function MissionsPage() {
         const closed = mission.status === 'closed';
         const canComplete = !submission && !expired && !closed;
         return (
-          <section key={mission.id} className={`rounded-3xl bg-white p-5 shadow-md border ${canComplete ? 'border-indigo-100' : 'border-gray-100'}`}>
+          <section key={mission.id} data-tour="s-mission" className={`rounded-3xl bg-white p-5 shadow-md border ${canComplete ? 'border-indigo-100' : 'border-gray-100'}`}>
             <div className="flex items-start gap-3">
               <div className="flex-1">
                 <div className="flex items-center gap-2 flex-wrap">

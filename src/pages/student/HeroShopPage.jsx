@@ -11,17 +11,19 @@ import HeroCardVisual from '../../components/HeroCardVisual.jsx';
 import { HeroItemVisual, HeroRarityBadge } from '../../components/HeroItemVisual.jsx';
 import { itemPrice, pricePolicyLabel, refundBase } from '../../lib/pricing';
 import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
+import { studentData, cashOf, roundCash, DAY_CHANGED } from '../../lib/studentState';
+import { useFlash } from '../../lib/useFlash';
 
 export default function HeroShopPage() {
   const { klass, student } = useOutletContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const [busyId, setBusyId] = useState(null);
-  const [msg, setMsg] = useState(null);
+  const [msg, showMsg] = useFlash(3000);
   const refundBusyRef = useRef(false);
-  const requestedView = ['shop', 'catalog', 'inventory'].includes(searchParams.get('view'))
+  // 보기는 주소(?view=)가 정한다. 따로 기억해 두면 뒤로 가기를 눌러도 화면이 안 바뀐다.
+  const view = ['shop', 'catalog', 'inventory'].includes(searchParams.get('view'))
     ? searchParams.get('view')
     : 'shop';
-  const [view, setView] = useState(requestedView);
   const hero = normalizeHero(student.rpg);
   const today = heroDateKey();
   const refreshes = hero.shop.date === today ? hero.shop.refreshes : 0;
@@ -47,16 +49,19 @@ export default function HeroShopPage() {
   );
 
   const changeView = (nextView) => {
-    setView(nextView);
     setSearchParams(nextView === 'shop' ? {} : { view: nextView });
   };
 
-  const flash = (type, text) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 3000);
+  const flash = (type, text) => showMsg({ type, text });
+  // 화면을 켜 둔 채 날짜가 바뀌면 어제 상점·횟수로 계산하게 된다. 안내를 띄우면 화면이 오늘 날짜로 다시 그려진다.
+  const dayChanged = () => {
+    if (heroDateKey() === today) return false;
+    flash('err', DAY_CHANGED);
+    return true;
   };
 
   const buy = async (item) => {
+    if (dayChanged()) return;
     if (hero.owned.includes(item.id)) return;
     if (item.slot !== 'character' && !shopIds.includes(item.id)) {
       flash('err', '오늘 상점에 나온 아이템만 구매할 수 있어요. 새로고침으로 상품을 바꿔 보세요.');
@@ -73,7 +78,7 @@ export default function HeroShopPage() {
     setBusyId(item.id);
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
         const currentPrice = itemPrice(item.price, settings);
         const tax = taxForPart(currentPrice, settings, 'item').tax;
@@ -81,7 +86,12 @@ export default function HeroShopPage() {
         const current = normalizeHero(s.rpg);
         if (current.owned.includes(item.id)) throw new Error('이미 가지고 있는 아이템이에요.');
         if (item.slot !== 'character' && !current.character) throw new Error('먼저 캐릭터를 구매해 주세요.');
-        if ((s.cash || 0) < total) throw new Error('현금이 부족해요.');
+        // 다른 기기에서 새로고침했으면 이 화면의 상점은 옛 목록이다. 저장된 새로고침 번호로 다시 확인한다.
+        const used = current.shop.date === today ? current.shop.refreshes : 0;
+        if (item.slot !== 'character' && !Object.values(heroShopFor(klass.id, today, used)).flat().includes(item.id)) {
+          throw new Error('상점 상품이 바뀌었어요. 지금 상점에 나온 아이템만 구매할 수 있어요.');
+        }
+        if (cashOf(s) < total) throw new Error('현금이 부족해요.');
         const next = {
           ...current,
           owned: [...current.owned, item.id],
@@ -90,7 +100,7 @@ export default function HeroShopPage() {
         };
         if (item.slot === 'pet') next.pet = item.id;
         else if (item.slot !== 'character' && !next.equipment[item.slot]) next.equipment[item.slot] = item.id;
-        tx.update(studentRef, { cash: (s.cash || 0) - total, rpg: next });
+        tx.update(studentRef, { cash: roundCash(cashOf(s) - total), rpg: next });
         if (tax > 0) {
           tx.set(doc(db, 'classes', klass.id, 'taxLedger', TAX_LEDGER_ID), {
             pending: increment(tax),
@@ -108,7 +118,7 @@ export default function HeroShopPage() {
   };
 
   const refreshShop = async () => {
-    if (busyId) return;
+    if (busyId || dayChanged()) return;
     if (refreshes >= HERO_SHOP_REFRESH_LIMIT) {
       flash('err', '오늘 상점 새로고침을 모두 사용했어요. 내일 다시 이용해 주세요.');
       return;
@@ -116,7 +126,7 @@ export default function HeroShopPage() {
     setBusyId('refresh');
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const current = normalizeHero(s.rpg);
         const used = current.shop.date === today ? current.shop.refreshes : 0;
         if (used >= HERO_SHOP_REFRESH_LIMIT) throw new Error('오늘 상점 새로고침을 모두 사용했어요.');
@@ -136,7 +146,7 @@ export default function HeroShopPage() {
     setBusyId(item.id);
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const current = normalizeHero(s.rpg);
         if (!current.owned.includes(item.id)) throw new Error('먼저 구매해 주세요.');
         const next = { ...current, equipment: { ...current.equipment } };
@@ -167,7 +177,7 @@ export default function HeroShopPage() {
     try {
       let refundResult = refundPrice;
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const current = normalizeHero(s.rpg);
         const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
         const currentPrice = refundBase(item.price, settings);
@@ -187,7 +197,7 @@ export default function HeroShopPage() {
           ),
         };
         if (item.slot === 'pet' && next.pet === item.id) next.pet = null;
-        tx.update(studentRef, { cash: (s.cash || 0) + refundResult, rpg: next });
+        tx.update(studentRef, { cash: roundCash(cashOf(s) + refundResult), rpg: next });
       });
       flash('ok', `${item.name} 환불 완료! 50%를 돌려받았어요.`);
     } catch (e) {
@@ -342,7 +352,7 @@ export default function HeroShopPage() {
             : view === 'shop'
               ? HERO_PETS.filter((item) => shopIds.includes(item.id))
               : HERO_PETS
-          ).map((item) => card(item, view === 'inventory' || (view === 'shop' && shopIds.includes(item.id))))}
+          ).map((item) => card(item, view === 'inventory' || shopIds.includes(item.id)))}
         </div>
         {view === 'inventory' && !HERO_PETS.some((item) => hero.owned.includes(item.id)) && (
           <p className="py-6 text-center text-sm text-gray-400">구매한 펫이 아직 없어요.</p>
@@ -361,7 +371,7 @@ export default function HeroShopPage() {
               : view === 'shop'
                 ? HERO_ITEMS.filter((item) => item.slot === slot && shopIds.includes(item.id))
                 : HERO_ITEMS.filter((item) => item.slot === slot)
-            ).map((item) => card(item, view === 'inventory' || (view === 'shop' && shopIds.includes(item.id))))}
+            ).map((item) => card(item, view === 'inventory' || shopIds.includes(item.id)))}
           </div>
           {view === 'inventory' && !inventoryItems.some((item) => item.slot === slot) && (
             <p className="py-6 text-center text-sm text-gray-400">구매한 {label}이(가) 아직 없어요.</p>

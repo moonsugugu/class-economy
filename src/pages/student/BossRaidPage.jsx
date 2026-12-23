@@ -7,11 +7,13 @@ import { heroBattlePower, heroDateKey, heroDisplayName, normalizeHero } from '..
 import {
   allocateBossRaidRewards,
   bossRaidFor,
+  carriedRaidParticipants,
   bossRaidRewardPool,
   normalizeBossRaidLevel,
   raidParticipantTotalDamage,
 } from '../../lib/bossRaid';
-import { isActiveStudent } from '../../lib/studentState';
+import { isActiveStudent, DAY_CHANGED } from '../../lib/studentState';
+import { useFlash } from '../../lib/useFlash';
 import BossRaidVisual from '../../components/BossRaidVisual.jsx';
 import VictoryFireworks from '../../components/VictoryFireworks.jsx';
 import Icon from '../../components/Icon.jsx';
@@ -31,6 +33,20 @@ function bossFromClassState(classData = {}, level, dateKey) {
   };
 }
 
+// 날짜 키(YYYY-MM-DD)는 글자 순서가 곧 날짜 순서다. 학급의 '마지막 레이드 날짜'는 앞으로만 간다
+// (시계가 틀린 기기가 옛 날짜로 되돌려 놓으면 그사이 기여도가 이어지지 않는다).
+const laterDateKey = (saved, today) => (String(saved || '') > today ? saved : today);
+
+/** 이어지는 보스의 앞선 날 기록에서 기여도를 읽는다. 같은 단계의, 아직 안 잡힌 기록일 때만 옮긴다. */
+async function previousContributions(tx, classId, prevKey, today, level) {
+  if (!prevKey || !(String(prevKey) < today)) return [];
+  const prevSnap = await tx.get(doc(db, 'classes', classId, 'bossRaids', prevKey));
+  const prev = prevSnap.exists() ? prevSnap.data() || {} : null;
+  if (!prev || prev.status !== 'active' || normalizeBossRaidLevel(prev.level) !== level) return [];
+  const snap = await tx.get(collection(db, 'classes', classId, 'bossRaids', prevKey, 'participants'));
+  return carriedRaidParticipants(snap.docs.map((item) => ({ id: item.id, ...item.data() })), prevKey);
+}
+
 function bossStateSnapshot(boss, rewardPool) {
   return {
     level: boss.level,
@@ -48,7 +64,7 @@ export default function BossRaidPage() {
   const [participants, setParticipants] = useState([]);
   const [initializing, setInitializing] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState(null);
+  const [msg, showMsg, setMsg] = useFlash(4000);
   const [fireworks, setFireworks] = useState(false);
   const today = heroDateKey();
   const raidRef = doc(db, 'classes', klass.id, 'bossRaids', today);
@@ -97,6 +113,10 @@ export default function BossRaidPage() {
           const startingHp = hasSavedBoss && Number.isFinite(Number(classData.bossRaidHp))
             ? Math.max(0, Math.min(boss.maxHp, Number(classData.bossRaidHp)))
             : boss.maxHp;
+          // 어제에서 이어지는 보스면 앞선 날의 기여도를 오늘 기록으로 옮긴다. 처치한 날 모든 날의 기여도로 상금을 나누기 위해서다.
+          const carried = hasSavedBoss
+            ? await previousContributions(tx, klass.id, classData.bossRaidDateKey, today, level)
+            : [];
           tx.set(raidRef, {
             dateKey: today,
             status: 'active',
@@ -107,17 +127,20 @@ export default function BossRaidPage() {
             maxHp: boss.maxHp,
             hp: startingHp,
             rewardPool: rewardPoolForBoss,
-            totalDamage: 0,
-            participantCount: 0,
+            totalDamage: raidParticipantTotalDamage(carried),
+            participantCount: carried.length,
             createdAt: Date.now(),
             updatedAt: Date.now(),
           });
-          if (!hasSavedBoss) {
-            tx.update(classRef, {
+          carried.forEach((participant) => tx.set(doc(participantCollection, participant.studentId), participant));
+          const bossRaidDateKey = laterDateKey(classData.bossRaidDateKey, today);
+          tx.update(classRef, hasSavedBoss
+            ? { bossRaidDateKey }
+            : {
               bossRaidActiveBoss: bossStateSnapshot(boss, rewardPoolForBoss),
               bossRaidHp: startingHp,
+              bossRaidDateKey,
             });
-          }
         });
       } catch (error) {
         if (alive) setMsg({ type: 'err', text: `오늘 보스를 불러오지 못했어요: ${error.message}` });
@@ -140,13 +163,12 @@ export default function BossRaidPage() {
     .sort((a, b) => Number(b.damage) - Number(a.damage) || String(a.studentName || '').localeCompare(String(b.studentName || ''), 'ko')),
   [participants]);
 
-  const flash = (type, text) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 4000);
-  };
+  const flash = (type, text) => showMsg({ type, text });
 
   const attack = async () => {
     if (busy || !raid || raid.status !== 'active') return;
+    // 화면을 켜 둔 채 날짜가 바뀌면 어제 보스 기록을 때리게 된다. 안내를 띄우면 오늘 날짜로 다시 그려진다.
+    if (heroDateKey() !== today) return flash('err', DAY_CHANGED);
     if (!hero.character) {
       flash('err', '먼저 용사키우기에서 캐릭터를 구매해 주세요.');
       return;
@@ -169,6 +191,14 @@ export default function BossRaidPage() {
         if (!studentSnap.exists()) throw new Error('학생 정보를 찾을 수 없어요.');
         const currentRaid = raidSnap.data() || {};
         if (currentRaid.status !== 'active') throw new Error('오늘 보스레이드는 이미 종료됐어요.');
+        // 같은 보스가 날짜별 기록 여러 개에 걸쳐 있을 수 있다. 오늘 기록이 아니거나 학급이 이미 다음 단계로 넘어갔으면
+        // 여기서 잡아도 단계·상금이 한 번 더 나가므로 멈춘다.
+        const classData = classSnap.data() || {};
+        if ((currentRaid.dateKey && currentRaid.dateKey !== heroDateKey())
+          || classData.bossRaidComplete
+          || normalizeBossRaidLevel(classData.bossRaidLevel) !== normalizeBossRaidLevel(currentRaid.level)) {
+          throw new Error('이 보스는 이미 끝났어요. 화면을 새로 열어 주세요.');
+        }
         const currentParticipant = participantSnap.exists() ? participantSnap.data() || {} : {};
         if (currentParticipant.attacked) throw new Error('오늘은 이미 참여했어요.');
         const currentStudent = studentSnap.data() || {};
@@ -202,6 +232,7 @@ export default function BossRaidPage() {
           tx.update(classRef, {
             bossRaidActiveBoss: bossStateSnapshot(currentRaid, Number(currentRaid.rewardPool) || bossRaidRewardPool(classSnap.data() || {}, currentRaid.level)),
             bossRaidHp: nextHp,
+            bossRaidDateKey: laterDateKey(classData.bossRaidDateKey, today),
           });
           tx.set(doc(participantCollection, student.id), nextParticipant, { merge: true });
           result = { damage, defeated: false, reward: 0, hp: nextHp };
@@ -256,7 +287,7 @@ export default function BossRaidPage() {
           }
         });
         const myPayout = payoutById.get(student.id);
-        result = { damage, defeated: true, reward: myPayout?.reward || 0, hp: 0, payouts: payouts.length, nextLevel: currentRaid.level >= 100 ? null : Number(currentRaid.level) + 1 };
+        result = { damage: myPayout?.damage || damage, defeated: true, reward: myPayout?.reward || 0, hp: 0, payouts: payouts.length, nextLevel: currentRaid.level >= 100 ? null : Number(currentRaid.level) + 1 };
       });
       if (result.defeated) {
         setFireworks(true);
@@ -345,8 +376,8 @@ export default function BossRaidPage() {
 
       <section className="rounded-3xl bg-white p-5 shadow">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h3 className="text-xl text-gray-700">오늘의 기여도</h3>
-          <span className="text-xs text-gray-400">보스 처치 시 데미지 비율로 상금을 나눠요.</span>
+          <h3 className="text-xl text-gray-700">이 보스의 기여도</h3>
+          <span className="text-xs text-gray-400">보스 처치 시 모든 날의 데미지를 합친 비율로 상금을 나눠요.</span>
           {raidFinished && <span className="ml-auto rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-600">총 {fmt(rewardPool)}{klass.currency} 배부 완료</span>}
         </div>
         {!leaderboard.length ? (
@@ -382,7 +413,7 @@ export default function BossRaidPage() {
           ? '100단계 최종 보스를 정복했어요! 학급 보스레이드가 완주되었습니다.'
           : defeated
             ? `내일은 ${nextLevel}단계의 새로운 보스가 순서대로 등장해요.`
-            : `오늘 보스를 잡지 못하면 내일도 같은 ${currentBoss.level}단계 보스가 남은 HP 그대로 이어져요.`}
+            : `오늘 보스를 잡지 못하면 내일도 같은 ${currentBoss.level}단계 보스가 남은 HP 그대로 이어져요. 오늘까지 쌓은 기여도도 함께 이어져요.`}
       </div>
     </div>
   );

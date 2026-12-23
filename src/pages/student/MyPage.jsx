@@ -165,7 +165,7 @@ export default function MyPage() {
   return (
     <div className="space-y-4">
       {/* 총자산 히어로 */}
-      <div className="stu-hero relative overflow-hidden bg-indigo-700 rounded-3xl shadow-xl p-6 text-white flex items-center gap-5">
+      <div data-tour="s-hero" className="stu-hero relative overflow-hidden bg-indigo-700 rounded-3xl shadow-xl p-6 text-white flex items-center gap-5">
         <button
           type="button"
           onClick={() => setProfileOpen((open) => !open)}
@@ -240,7 +240,7 @@ export default function MyPage() {
         </section>
       )}
 
-      <section className="rounded-3xl bg-white shadow-md border border-indigo-50 p-4">
+      <section data-tour="s-assets" className="rounded-3xl bg-white shadow-md border border-indigo-50 p-4">
         <div className="flex items-center gap-2 mb-3">
           <h3 className="font-bold">자산 내역</h3>
           <span className="ml-auto text-[11px] text-gray-400">모든 금액은 소수점 없이 표시</span>

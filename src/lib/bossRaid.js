@@ -112,6 +112,25 @@ export function raidParticipantTotalDamage(participants = []) {
   return participants.reduce((sum, participant) => sum + Math.max(0, Number(participant.damage) || 0), 0);
 }
 
+/**
+ * 보스가 다음 날로 이어질 때, 앞선 날의 기여도를 새 날짜의 참여 기록으로 옮길 내용을 만든다.
+ * 피해량·공격 횟수는 그대로 쌓이고, '오늘 공격했는지'만 풀린다. 그래야 처치한 날 모든 날의 기여도로 상금을 나눈다.
+ */
+export function carriedRaidParticipants(participants = [], fromDateKey = '', now = Date.now()) {
+  return participants
+    .filter((participant) => (participant?.studentId || participant?.id) && (Number(participant.damage) || 0) > 0)
+    .map((participant) => ({
+      studentId: participant.studentId || participant.id,
+      studentName: participant.studentName || '학생',
+      avatar: participant.avatar || '🙂',
+      damage: Math.max(0, Number(participant.damage) || 0),
+      attacks: Math.max(0, Number(participant.attacks) || 0),
+      attacked: false,
+      carriedFrom: fromDateKey,
+      updatedAt: now,
+    }));
+}
+
 /** 비례 배분 후 큰 소수점부터 1씩 나눠 보상 합계가 정확히 맞도록 합니다. */
 export function allocateBossRaidRewards(participants = [], pool = 0) {
   const eligible = participants

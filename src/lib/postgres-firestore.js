@@ -6,7 +6,11 @@
  *  - 연결이 살아 있는 동안 캐시는 서버와 같으므로 getDoc·tx.get 은 캐시에서 바로 답한다.
  *    (틀렸다면 commit 이 409 로 거절되고, 그때는 서버에서 다시 읽어 재시도한다.)
  *  - 연결이 끊기면 캐시를 버리고, 다시 붙으면 구독 중인 것을 새로 받는다.
+ *
+ * 첫 화면의 「미리보기」(주소 /preview/…)에서는 서버 대신 브라우저 안 가짜 저장소로 간다(src/lib/demo.js).
  */
+import { DEMO } from './demo.js';
+
 const HTTP_BASE = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
   ? 'http://127.0.0.1:3100' : 'https://api.moonsunezip.com';
 const WS_BASE = HTTP_BASE.replace(/^http/, 'ws');
@@ -79,6 +83,7 @@ function querySnapshot(records, constraints = []) {
 /** 서버가 바쁘거나(429·503) 통신이 끊기면 같은 본문으로 1·2·4초 뒤 다시 보낸다.
  *  쓰기는 본문의 requestId 가 같아 서버가 한 번만 처리한다. */
 async function request(path, options) {
+  if (DEMO) return (await import('../demo/backend.js')).demoRequest(path, options); // 미리보기: 서버로 보내지 않는다
   for (let attempt = 0; ; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -266,9 +271,7 @@ function dropScope(scope) {
 }
 function connect(s) {
   clearTimeout(s.timer); s.timer = null;
-  const ws = s.ws = new WebSocket(`${WS_BASE}/v1/documents/realtime?scope=${encodeURIComponent(s.scope)}`);
-  ws.onopen = () => {
-    if (s.ws !== ws) return;
+  const opened = () => {
     s.open = true; s.retry = 1000; s.session = ++sessionSeq;
     // 붙기 전에 받은 내용과 붙은 뒤 알림 사이에 빈틈이 없도록 이 범위의 구독을 새로 받는다.
     // 이미 받는 중인 조회는 붙기 전에 보낸 것이라 믿을 수 없으니, 끝난 뒤 한 번 더 받게 표시한다.
@@ -277,6 +280,10 @@ function connect(s) {
       if (t.loading) t.again = true; else load(t);
     }
   };
+  // 미리보기: 연결 없이 늘 붙어 있는 것으로 본다(가짜 저장소는 이 탭만 고치므로 알림이 따로 필요 없다)
+  if (DEMO) { s.ws = { close() {} }; opened(); return; }
+  const ws = s.ws = new WebSocket(`${WS_BASE}/v1/documents/realtime?scope=${encodeURIComponent(s.scope)}`);
+  ws.onopen = () => { if (s.ws === ws) opened(); };
   ws.onmessage = (event) => {
     if (s.ws !== ws) return;
     let msg; try { msg = JSON.parse(event.data); } catch { return; }

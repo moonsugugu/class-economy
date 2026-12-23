@@ -153,7 +153,7 @@ export default function StudentLayout() {
         <Outlet context={{ klass, student, session, loans, savings, market }} />
       </main>
 
-      <nav className="stu-nav fixed bottom-0 inset-x-0 z-40 border-t border-gray-300 bg-white" aria-label="학생 메뉴">
+      <nav data-tour="s-nav" className="stu-nav fixed bottom-0 inset-x-0 z-40 border-t border-gray-300 bg-white" aria-label="학생 메뉴">
         <div className="student-bottom-nav max-w-3xl mx-auto grid grid-cols-7 gap-0.5 p-1.5">
           {NAV.map(([to, icon, label, end]) => {
             // 아래 화면(예: 용사 상점)에서도 켜 두되, 더 정확한 메뉴(친구 대결·보스레이드)가 있으면 그쪽만 켠다

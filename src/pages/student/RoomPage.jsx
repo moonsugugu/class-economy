@@ -17,6 +17,8 @@ import {
 } from '../../lib/spaces';
 import { spaceBackdropFor } from '../../lib/spaceBackdrops';
 import Icon from '../../components/Icon.jsx';
+import { studentData, cashOf, roundCash } from '../../lib/studentState';
+import { useFlash } from '../../lib/useFlash';
 
 const SPACES = SPACE_TABS.map(({ id, label }) => [id, label]);
 const SPACE_KEYS = SPACE_TABS.map(({ id }) => id);
@@ -61,7 +63,7 @@ function RoomInner({ klass, student }) {
   const [placing, setPlacing] = useState(null);
   const [selected, setSelected] = useState(null);
   const [shopCat, setShopCat] = useState('char');
-  const [msg, setMsg] = useState(null);
+  const [msg, showMsg] = useFlash(3000);
   const [previewItem, setPreviewItem] = useState(null);
   const [spaceBusy, setSpaceBusy] = useState(null);
   const [purchaseBusy, setPurchaseBusy] = useState(null);
@@ -107,10 +109,7 @@ function RoomInner({ klass, student }) {
     .filter((i) => i && inventory.includes(i.id))
     .slice(0, MAX_WALKING);
 
-  const flash = (type, text) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 3000);
-  };
+  const flash = (type, text) => showMsg({ type, text });
 
   const selectSpace = (entry) => {
     if (spaceBusy) return;
@@ -142,7 +141,7 @@ function RoomInner({ klass, student }) {
         const total = price + tax;
         if ((Number(current.cash) || 0) < total) throw new Error('현금이 부족해요.');
         tx.update(studentRef, {
-          cash: (Number(current.cash) || 0) - total,
+          cash: roundCash(cashOf(current) - total),
           [`spaceUnlocks.${entry.id}`]: true,
         });
         if (tax > 0) {
@@ -177,16 +176,16 @@ function RoomInner({ klass, student }) {
     setPurchaseBusy(item.id);
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const currentPrice = itemPrice(item.price, settings);
         const tax = taxForPart(currentPrice, settings, 'item').tax;
         const total = currentPrice + tax;
         const inv = s.inventory || [];
         if (inv.includes(item.id) && !stackable) throw new Error('이미 가지고 있어요!');
-        if (s.cash < total) throw new Error('현금이 부족해요!');
+        if (cashOf(s) < total) throw new Error('현금이 부족해요!');
         const upd = {
-          cash: s.cash - total,
+          cash: roundCash(cashOf(s) - total),
           inventory: stackable ? [...inv, item.id] : arrayUnion(item.id),
         };
         // 캐릭터를 처음 사면 바로 그 모습으로 바뀌어요
@@ -225,7 +224,7 @@ function RoomInner({ klass, student }) {
     setPurchaseBusy(set.id);
     try {
       await runTransaction(db, async (tx) => {
-        const s = (await tx.get(studentRef)).data();
+        const s = studentData(await tx.get(studentRef));
         const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
         const inv = s.inventory || [];
         const stillNeed = set.items.filter((id) => !inv.includes(id) && ITEM_MAP[id]);
@@ -233,8 +232,15 @@ function RoomInner({ klass, student }) {
         const cost = Math.floor(stillNeed.reduce((a, id) => a + itemPrice(ITEM_MAP[id].price, settings), 0) * (1 - set.off));
         const tax = taxForPart(cost, settings, 'item').tax;
         const total = cost + tax;
-        if (s.cash < total) throw new Error('현금이 부족해요!');
-        tx.update(studentRef, { cash: s.cash - total, inventory: [...inv, ...stillNeed] });
+        if (cashOf(s) < total) throw new Error('현금이 부족해요!');
+        const upd = { cash: roundCash(cashOf(s) - total), inventory: [...inv, ...stillNeed] };
+        // 낱개로 살 때처럼, 세트에 든 친구·애완동물도 빈자리가 있는 만큼 바로 함께 다닌다.
+        const walkingNow = Array.isArray(s.walking) ? s.walking : [];
+        const joining = stillNeed
+          .filter((id) => isCompanion(ITEM_MAP[id].slot) && !walkingNow.includes(id))
+          .slice(0, Math.max(0, MAX_WALKING - walkingNow.length));
+        if (joining.length) upd.walking = [...walkingNow, ...joining];
+        tx.update(studentRef, upd);
         if (tax > 0) {
           tx.set(ledgerRef, {
             pending: increment(tax),
@@ -390,7 +396,7 @@ function RoomInner({ klass, student }) {
         if (inventoryIndex < 0) throw new Error('환불할 아이템을 찾지 못했어요.');
         inv.splice(inventoryIndex, 1);
         const upd = {
-          cash: (Number(s.cash) || 0) + refundPrice,
+          cash: roundCash(cashOf(s) + refundPrice),
           inventory: inv,
         };
 
@@ -550,7 +556,7 @@ function RoomInner({ klass, student }) {
       )}
 
       {/* 3D 공간 */}
-      <div className="room-stage">
+      <div data-tour="s-room" className="room-stage">
         <RoomScene
           key={space}
           mode={space}

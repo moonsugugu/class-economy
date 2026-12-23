@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { collection, doc, onSnapshot, runTransaction } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -7,7 +7,8 @@ import {
   HERO_DUEL_LIMIT, HERO_DUEL_WIN_REWARD, heroBattleChance, heroDateKey,
   heroDuelExtraCost, heroDuelWinReward, heroDisplayName, heroBattlePower, normalizeHero, HERO_ITEM_MAP,
 } from '../../lib/hero';
-import { isActiveStudent } from '../../lib/studentState';
+import { isActiveStudent, studentData, cashOf, roundCash, DAY_CHANGED } from '../../lib/studentState';
+import { useFlash } from '../../lib/useFlash';
 import { HeroItemVisual } from '../../components/HeroItemVisual.jsx';
 import HeroDuelArena from '../../components/HeroDuelArena.jsx';
 import VictoryFireworks from '../../components/VictoryFireworks.jsx';
@@ -19,10 +20,14 @@ export default function HeroDuelPage() {
   const [students, setStudents] = useState(null);
   const [selectedId, setSelectedId] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState(null);
+  const [msg, showMsg] = useFlash(3500);
   const [battlePhase, setBattlePhase] = useState('idle');
   const [duelResult, setDuelResult] = useState(null);
   const [fireworks, setFireworks] = useState(false);
+  // 대결 연출을 되돌리는 타이머. 다음 대결을 시작하면 지워서, 앞 대결의 타이머가 새 연출을 끊지 않게 한다.
+  const fxTimers = useRef([]);
+  const clearFx = () => { fxTimers.current.forEach(clearTimeout); fxTimers.current = []; };
+  useEffect(() => clearFx, []);
   const today = heroDateKey();
   const myHero = normalizeHero(student.rpg);
   const myPower = heroBattlePower(myHero);
@@ -60,19 +65,20 @@ export default function HeroDuelPage() {
     if (selectedId && !selected) setSelectedId('');
   }, [selected, selectedId]);
 
-  const flash = (type, text) => {
-    setMsg({ type, text });
-    setTimeout(() => setMsg(null), 3500);
-  };
+  const flash = (type, text) => showMsg({ type, text });
 
   const challenge = async () => {
     if (busy || !selected) return;
+    // 화면을 켜 둔 채 날짜가 바뀌면 어제 횟수로 계산한다. 안내를 띄우면 오늘 날짜로 다시 그려진다.
+    if (heroDateKey() !== today) return flash('err', DAY_CHANGED);
     const needsExtraAttempt = attempts >= HERO_DUEL_LIMIT;
     if (needsExtraAttempt && !window.confirm(
       `오늘 친구 대결 기본 ${HERO_DUEL_LIMIT}회를 모두 사용했어요.\n` +
       `추가 대결 1회에 ${extraCost}${klass.currency}를 지불하고 도전할까요?`
     )) return;
     setBusy(true);
+    clearFx();
+    setFireworks(false);
     setDuelResult(null);
     setBattlePhase('charge');
     const roll = Math.random();
@@ -86,7 +92,7 @@ export default function HeroDuelPage() {
       await runTransaction(db, async (tx) => {
         const ownSnap = await tx.get(ownRef);
         const opponentSnap = await tx.get(opponentRef);
-        const own = ownSnap.data();
+        const own = studentData(ownSnap);
         const opponent = opponentSnap.data();
         if (!opponentSnap.exists() || !isActiveStudent(opponent)) throw new Error('상대 친구 정보를 찾을 수 없어요.');
 
@@ -99,7 +105,7 @@ export default function HeroDuelPage() {
         if (currentAttempts >= HERO_DUEL_LIMIT && !needsExtraAttempt) {
           throw new Error('기본 대결 횟수가 방금 소진됐어요. 추가 대결 버튼을 다시 눌러 주세요.');
         }
-        const cash = Number(own.cash) || 0;
+        const cash = cashOf(own);
         if (cash < currentExtraCost) throw new Error(`추가 대결에는 ${currentExtraCost}${klass.currency}가 필요해요.`);
 
         const currentPower = heroBattlePower(currentHero);
@@ -127,7 +133,7 @@ export default function HeroDuelPage() {
           },
         };
         if (currentExtraCost > 0 || reward > 0) {
-          update.cash = Math.round((cash - currentExtraCost + reward) * 100) / 100;
+          update.cash = roundCash(cash - currentExtraCost + reward);
         }
         tx.update(ownRef, update);
         result = {
@@ -153,9 +159,9 @@ export default function HeroDuelPage() {
       setBattlePhase(result.won ? 'win' : 'lose');
       if (result.won) {
         setFireworks(true);
-        setTimeout(() => setFireworks(false), 3000);
+        fxTimers.current.push(setTimeout(() => setFireworks(false), 3000));
       }
-      setTimeout(() => setBattlePhase('idle'), 1800);
+      fxTimers.current.push(setTimeout(() => setBattlePhase('idle'), 1800));
     } catch (e) {
       flash('err', e.message);
       setBattlePhase('idle');

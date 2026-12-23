@@ -402,7 +402,7 @@ export default function BankPage() {
       )}
 
       {/* 예금 */}
-      <div className="bg-white rounded-3xl shadow p-6">
+      <div data-tour="s-bank" className="bg-white rounded-3xl shadow p-6">
         <div className="flex items-center justify-between mb-1">
           <h3 className="text-xl">예금 통장 <span className="text-sm text-gray-400">(주 {depositRate}% 이자)</span></h3>
           <div className="text-2xl text-emerald-600 tabular-nums">{fmt(student.deposit)} {klass.currency}</div>
