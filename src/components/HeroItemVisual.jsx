@@ -1,4 +1,5 @@
 import { HERO_GRADE_VISUALS, HERO_RARITIES } from '../lib/hero';
+import { PET_STAGES } from '../lib/heroPet.js';
 import HeroCharacterArt from './HeroCharacterArt.jsx';
 
 const SLOT_LABELS = {
@@ -249,7 +250,15 @@ function PetFace({ tone, eyes = 'normal' }) {
   );
 }
 
-function PetArt({ item, tone, uid, tier }) {
+/** 펫 장식: 고리와 위쪽 장식. 펫 단계(tier)나 성장 단계로 켠다. */
+const PetDecor = ({ tone, ring, crown }) => (
+  <>
+    {ring && <circle cx="60" cy="60" r="48" fill="none" stroke={tone.glow} strokeWidth="2" strokeDasharray="2 7" opacity=".85" />}
+    {crown && <path d="M17 19L24 12L31 19M89 19L96 12L103 19" fill="none" stroke={tone.glow} strokeWidth="2" />}
+  </>
+);
+
+function PetArt({ item, tone, uid, tier, stage }) {
   const design = item.visual?.design || 'slime';
   const body = `url(#${uid}-metal)`;
   const glow = `url(#${uid}-core)`;
@@ -275,8 +284,7 @@ function PetArt({ item, tone, uid, tier }) {
     <g stroke={tone.accent} strokeWidth="2.5" strokeLinejoin="round">
       {art}
       <PetFace tone={tone} eyes={eyes} />
-      {tier >= 4 && <circle cx="60" cy="60" r="48" fill="none" stroke={tone.glow} strokeWidth="2" strokeDasharray="2 7" opacity=".85" />}
-      {tier >= 5 && <path d="M17 19L24 12L31 19M89 19L96 12L103 19" fill="none" stroke={tone.glow} strokeWidth="2" />}
+      <PetDecor tone={tone} ring={tier >= 4 || stage >= 1} crown={tier >= 5 || stage >= 2} />
     </g>
   );
 }
@@ -446,7 +454,7 @@ function DesignSignature({ item, tone, uid }) {
   return null;
 }
 
-function ItemArtwork({ item }) {
+function ItemArtwork({ item, stage }) {
   if (item.slot === 'pet' && item.visual?.art) {
     return <HeroCharacterArt className="hero-item-pet-art" src={item.visual.art} alt={item.name || '펫'} />;
   }
@@ -462,7 +470,7 @@ function ItemArtwork({ item }) {
       {item.slot === 'gloves' && <GlovesArt item={item} tone={tone} uid={uid} tier={tier} />}
       {item.slot === 'shoes' && <ShoesArt item={item} tone={tone} uid={uid} tier={tier} />}
       {item.slot === 'accessory' && <AccessoryArt item={item} tone={tone} uid={uid} tier={tier} />}
-      {item.slot === 'pet' && <PetArt item={item} tone={tone} uid={uid} tier={tier} />}
+      {item.slot === 'pet' && <PetArt item={item} tone={tone} uid={uid} tier={tier} stage={stage} />}
       {item.slot !== 'pet' && <DesignSignature item={item} tone={tone} uid={uid} />}
     </svg>
   );
@@ -477,11 +485,24 @@ export function HeroEquipmentOverlay({ item, className = '' }) {
   );
 }
 
-export function HeroPetVisual({ item, size = 56, className = '' }) {
+/** stage: 펫의 성장 단계(0 아기·1 자람·2 다 자람). 크기와 장식이 달라진다. 안 넘기면 원래 모습 그대로. */
+export function HeroPetVisual({ item, size = 56, className = '', stage }) {
   if (!item) return null;
+  const tone = toneOf(item);
+  const side = Math.round(size * (PET_STAGES[stage]?.scale || 1));
   return (
-    <span className={`hero-pet-art ${className}`} style={{ width: size, height: size }} aria-label={item.name}>
-      <ItemArtwork item={item} />
+    <span
+      className={`hero-pet-art ${stage >= 2 ? 'hero-pet-grown' : ''} ${className}`}
+      style={{ width: side, height: side, '--hero-pet-glow': tone.glow }}
+      aria-label={item.name}
+    >
+      <ItemArtwork item={item} stage={stage} />
+      {/* 그림 파일로 된 펫은 SVG 안에 장식을 그릴 수 없어 위에 겹친다. */}
+      {item.visual?.art && stage >= 1 && (
+        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 120 120" aria-hidden="true">
+          <PetDecor tone={tone} ring crown={stage >= 2} />
+        </svg>
+      )}
     </span>
   );
 }

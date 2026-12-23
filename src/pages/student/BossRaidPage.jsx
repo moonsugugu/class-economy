@@ -12,11 +12,16 @@ import {
   normalizeBossRaidLevel,
   raidParticipantTotalDamage,
 } from '../../lib/bossRaid';
+import { bumpRecord } from '../../lib/records';
+import { bumpQuest } from '../../lib/quests';
+import { currentSummonRaid } from '../../lib/teamRaid';
 import { isActiveStudent, DAY_CHANGED } from '../../lib/studentState';
 import { useFlash } from '../../lib/useFlash';
 import BossRaidVisual from '../../components/BossRaidVisual.jsx';
 import VictoryFireworks from '../../components/VictoryFireworks.jsx';
 import Icon from '../../components/Icon.jsx';
+import TeamRaidPanel from '../../components/TeamRaidPanel.jsx';
+import SummonRaidPanel from '../../components/SummonRaidPanel.jsx';
 
 function bossFromClassState(classData = {}, level, dateKey) {
   const generated = bossRaidFor(level, dateKey);
@@ -58,7 +63,42 @@ function bossStateSnapshot(boss, rewardPool) {
   };
 }
 
+const TABS = [['class', '반 보스'], ['team', '모둠 보스'], ['summon', '소환 보스']];
+
 export default function BossRaidPage() {
+  const { klass, student } = useOutletContext();
+  const [tab, setTab] = useState('class');
+  const [summoned, setSummoned] = useState(false);
+  const today = heroDateKey();
+  useEffect(() => onSnapshot(doc(db, 'classes', klass.id, 'summonRaids', today), (snap) => {
+    setSummoned(Boolean(currentSummonRaid(snap.exists() ? snap.data() : null, today)));
+  }), [klass.id, today]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="보스 고르기">
+        {TABS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`rounded-2xl px-4 py-2 transition ${tab === id ? 'bg-blue-500 text-white shadow' : 'bg-white text-gray-500'}`}
+          >
+            {label}
+            {id === 'summon' && summoned && <span className="ml-1.5 rounded-full bg-rose-500 px-2 py-0.5 text-xs text-white">오늘</span>}
+          </button>
+        ))}
+      </div>
+      {tab === 'class' && <ClassRaid />}
+      {tab === 'team' && <TeamRaidPanel klass={klass} student={student} />}
+      {tab === 'summon' && <SummonRaidPanel klass={klass} student={student} />}
+    </div>
+  );
+}
+
+function ClassRaid() {
   const { klass, student } = useOutletContext();
   const [raid, setRaid] = useState(null);
   const [participants, setParticipants] = useState([]);
@@ -222,7 +262,10 @@ export default function BossRaidPage() {
           updatedAt: Date.now(),
         };
 
+        const records = bumpRecord(currentStudent, 'raidHits');
+        const daily = bumpQuest(currentStudent, 'boss', today);
         if (nextHp > 0) {
+          tx.update(studentRef, { records, daily });
           tx.update(raidRef, {
             hp: nextHp,
             totalDamage: (Number(currentRaid.totalDamage) || 0) + damage,
@@ -283,10 +326,15 @@ export default function BossRaidPage() {
             status: 'rewarded',
           }, { merge: true });
           if (payout.reward > 0 && payoutStudentSnaps[index]?.exists()) {
-            tx.update(payoutStudentRefs[index], { cash: increment(payout.reward) });
+            tx.update(payoutStudentRefs[index], {
+              cash: increment(payout.reward),
+              ...(payout.studentId === student.id ? { records, daily } : {}),
+            });
           }
         });
         const myPayout = payoutById.get(student.id);
+        // 상금이 있으면 위에서 상금과 함께 적었다. 한 문서를 두 번 고치지 않게 상금이 없을 때만 따로 적는다.
+        if (!(myPayout?.reward > 0)) tx.update(studentRef, { records, daily });
         result = { damage: myPayout?.damage || damage, defeated: true, reward: myPayout?.reward || 0, hp: 0, payouts: payouts.length, nextLevel: currentRaid.level >= 100 ? null : Number(currentRaid.level) + 1 };
       });
       if (result.defeated) {

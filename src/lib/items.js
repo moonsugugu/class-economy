@@ -385,7 +385,51 @@ export const FRIEND_ITEMS = Object.entries(SPECIES).map(([base, sp]) => ({
 }));
 ITEMS.push(...FRIEND_ITEMS);
 
-export const ITEM_MAP = Object.fromEntries(ITEMS.map((i) => [i.id, i]));
+// 비매품 — 기록 책·대회·한정 상인으로만 얻는다. ITEMS 에 넣지 않아 상점 목록과 세트에 나오지 않고,
+// ITEM_MAP 에만 넣어 보관함·배치는 다른 가구처럼 된다. 환불은 안 된다.
+const H = (...args) => ({ ...I(...args), hidden: true });
+export const HIDDEN_ITEMS = [
+  H('prize_cup_bronze', 'room', 'prizecup', '', '동 트로피', 0, { a: '#b45309', b: '#78350f' }),
+  H('prize_cup_silver', 'room', 'prizecup', '', '은 트로피', 0, { a: '#cbd5e1', b: '#64748b' }),
+  H('prize_cup_gold', 'room', 'prizecup', '', '금 트로피', 0, { a: '#fbbf24', b: '#b45309' }),
+  // 주간 꾸미기 대회 1~3등
+  H('contest_cup_gold', 'room', 'prizecup', '', '꾸미기 대회 1등 트로피', 0, { a: '#fbbf24', b: '#1e3a5f' }),
+  H('contest_cup_silver', 'room', 'prizecup', '', '꾸미기 대회 2등 트로피', 0, { a: '#cbd5e1', b: '#1e3a5f' }),
+  H('contest_cup_bronze', 'room', 'prizecup', '', '꾸미기 대회 3등 트로피', 0, { a: '#b45309', b: '#1e3a5f' }),
+  // 정원에서 별꽃을 키우면 받는 가구
+  H('garden_starflower', 'garden', 'flowerbed', '', '별꽃 화분', 0, { a: '#7dd3fc' }),
+  // 공간 등급 보상 — 색만 다른 벽지·바닥
+  H('wall_grade_cozy', 'wall', null, '', '포근한 벽지', 0, { a: '#f3e3cf' }),
+  H('floor_grade_cozy', 'floor', null, '', '포근한 바닥', 0, { a: '#e2c19a', b: '#d6b189' }),
+  H('wall_grade_star', 'wall', null, '', '별밤 벽지', 0, { a: '#243056' }),
+  H('floor_grade_star', 'floor', null, '', '별밤 바닥', 0, { a: '#39456e', b: '#2f3a60' }),
+];
+// 한정 상인 가구 — 지금 있는 모델에 한정 색 두 가지(B-4). 값은 원래 물건의 2배.
+const LIMITED_BASES = [
+  'room_bed', 'room_sofa', 'room_bear', 'room_lamp', 'room_piano', 'room_tv',
+  'room_books', 'room_plant', 'garden_tree', 'garden_swing', 'garden_bench', 'cafe_table',
+];
+const LIMITED_COLORS = [
+  { key: 'sunset', label: '노을빛', a: '#f97360', b: '#7c2d12' },
+  { key: 'sea', label: '바다빛', a: '#0d9488', b: '#134e4a' },
+];
+export const LIMITED_FURNITURE = LIMITED_COLORS.flatMap((color) => LIMITED_BASES.map((baseId) => {
+  const base = ITEMS.find((item) => item.id === baseId);
+  return {
+    ...base,
+    id: `ltd_${color.key}_${baseId}`,
+    name: `${color.label} ${base.name}`,
+    price: base.price * 2,
+    colors: { ...base.colors, a: color.a, b: color.b },
+    hidden: true,
+    limited: true,
+  };
+}));
+HIDDEN_ITEMS.push(...LIMITED_FURNITURE);
+
+export const isHiddenItem = (id) => HIDDEN_ITEMS.some((item) => item.id === id);
+
+export const ITEM_MAP = Object.fromEntries([...ITEMS, ...HIDDEN_ITEMS].map((i) => [i.id, i]));
 export const CHAR_BY_BASE = Object.fromEntries(CHAR_ITEMS.map((i) => [i.base, i]));
 export const PET_ITEMS = ITEMS.filter((i) => i.slot === 'pet');
 

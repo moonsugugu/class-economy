@@ -12,6 +12,8 @@ import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
 import { ITEM_MAP } from '../../lib/items';
 import { HERO_ITEM_MAP, heroItemValue } from '../../lib/hero';
 import { loanDueAmount } from '../../lib/loans.js';
+import QuestCard from '../../components/QuestCard.jsx';
+import RecordBookLink from '../../components/RecordBookLink.jsx';
 import Icon from '../../components/Icon.jsx';
 
 export default function MyPage() {
@@ -272,6 +274,13 @@ export default function MyPage() {
           <span>1달러 = {whole(fx)}원</span>
         </div>
       </section>
+
+      <QuestCard klass={klass} student={student} />
+
+      <div className="flex flex-wrap items-center gap-3 rounded-3xl bg-white p-4 shadow-md">
+        <span className="min-w-0 flex-1 text-sm text-gray-600">기록을 채우면 칭호·카드 테두리·트로피를 받아요.</span>
+        <RecordBookLink student={student} />
+      </div>
 
       {student.jobName && (
         <div className="rounded-3xl bg-teal-700 text-white shadow-md p-4 flex items-center gap-3">

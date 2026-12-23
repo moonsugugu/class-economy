@@ -7,6 +7,8 @@ import {
   HERO_DUEL_LIMIT, HERO_DUEL_WIN_REWARD, heroBattleChance, heroDateKey,
   heroDuelExtraCost, heroDuelWinReward, heroDisplayName, heroBattlePower, normalizeHero, HERO_ITEM_MAP,
 } from '../../lib/hero';
+import { bumpRecord } from '../../lib/records';
+import { bumpQuest } from '../../lib/quests';
 import { isActiveStudent, studentData, cashOf, roundCash, DAY_CHANGED } from '../../lib/studentState';
 import { useFlash } from '../../lib/useFlash';
 import { HeroItemVisual } from '../../components/HeroItemVisual.jsx';
@@ -131,7 +133,9 @@ export default function HeroDuelPage() {
               at: Date.now(),
             },
           },
+          daily: bumpQuest(own, 'duel', today),
         };
+        if (won) update.records = bumpRecord(own, 'duelWins');
         if (currentExtraCost > 0 || reward > 0) {
           update.cash = roundCash(cash - currentExtraCost + reward);
         }

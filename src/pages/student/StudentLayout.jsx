@@ -29,7 +29,18 @@ const NAV = [
   ['/student/hero/raid', 'shield', '보스레이드'],
 ];
 
+/** 화면을 켜 둔 채 밤을 넘기면 '오늘' 계산이 어제에 머문다. 화면을 다시 볼 때 한 번 다시 그린다. */
+function useRedrawOnWake() {
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const wake = () => { if (!document.hidden) redraw((n) => n + 1); };
+    document.addEventListener('visibilitychange', wake);
+    return () => document.removeEventListener('visibilitychange', wake);
+  }, []);
+}
+
 export default function StudentLayout() {
+  useRedrawOnWake();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { session, saveSession } = useApp();

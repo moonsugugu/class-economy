@@ -1,16 +1,23 @@
 import { useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
-import { doc, getDoc, runTransaction, increment } from 'firebase/firestore';
+import { doc, getDoc, runTransaction } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import {
-  HERO_ITEMS, HERO_SLOTS, HERO_PETS, HERO_PET_SLOT, HERO_RARITIES, HERO_SHOP_REFRESH_LIMIT,
-  normalizeHero, formatHeroSpecialStats, heroDateKey, heroShopFor, heroEnhancementFor,
+  HERO_ITEMS, HERO_LIMITED_GEAR, HERO_SLOTS, HERO_PETS, HERO_PET_SLOT, HERO_RARITIES, HERO_SHOP_REFRESH_LIMIT,
+  normalizeHero, formatHeroSpecialStats, heroDateKey, heroShopFor, heroEnhancementFor, HERO_ENHANCEMENT_MAX_LEVEL,
 } from '../../lib/hero';
+import { itemElement } from '../../lib/heroFight';
+import { bumpRecord } from '../../lib/records';
+import ElementBadge from '../../components/ElementBadge.jsx';
 import HeroCardVisual from '../../components/HeroCardVisual.jsx';
 import { HeroItemVisual, HeroRarityBadge } from '../../components/HeroItemVisual.jsx';
+import LimitedMerchant, {
+  addItemTax, keepsGrownPet, limitedGotLabel, purchaseCost, purchaseCostText, withHeroItem,
+} from '../../components/LimitedMerchant.jsx';
+import { petCareOf } from '../../lib/heroPet';
 import { itemPrice, pricePolicyLabel, refundBase } from '../../lib/pricing';
-import { TAX_LEDGER_ID, taxForPart } from '../../lib/taxes';
+import { taxForPart } from '../../lib/taxes';
 import { studentData, cashOf, roundCash, DAY_CHANGED } from '../../lib/studentState';
 import { useFlash } from '../../lib/useFlash';
 
@@ -30,7 +37,9 @@ export default function HeroShopPage() {
   const shopIds = Object.values(heroShopFor(klass.id, today, refreshes)).flat();
   const studentRef = doc(db, 'classes', klass.id, 'students', student.id);
   const characters = HERO_ITEMS.filter((item) => item.slot === 'character');
-  const inventoryItems = HERO_ITEMS.filter((item) => hero.owned.includes(item.id));
+  // 한정 장비는 오늘 상점에는 없고, 가진 것만 인벤토리와 도감에 나온다.
+  const listedItems = [...HERO_ITEMS, ...HERO_LIMITED_GEAR.filter((item) => hero.owned.includes(item.id))];
+  const inventoryItems = listedItems.filter((item) => hero.owned.includes(item.id));
   const costOf = (item) => itemPrice(item.price, klass);
   const isEquipped = (current, itemId) => (
     current.character === itemId
@@ -71,18 +80,13 @@ export default function HeroShopPage() {
       flash('err', '먼저 남자 또는 여자 용사를 구매해 주세요.');
       return;
     }
-    const price = costOf(item);
-    const previewTax = taxForPart(price, klass, 'item').tax;
-    const previewTotal = price + previewTax;
-    if (!confirm(`'${item.name}'을(를) 구매할까요?\n상품가 ${fmt(price)} + 세금 ${fmt(previewTax)} = 총 ${fmt(previewTotal)}${klass.currency}`)) return;
+    if (!confirm(`'${item.name}'을(를) 구매할까요?\n${purchaseCostText(purchaseCost(item, klass), klass.currency)}`)) return;
     setBusyId(item.id);
     try {
       await runTransaction(db, async (tx) => {
         const s = studentData(await tx.get(studentRef));
         const settings = { ...klass, ...((await getDoc(doc(db, 'classes', klass.id))).data() || {}) };
-        const currentPrice = itemPrice(item.price, settings);
-        const tax = taxForPart(currentPrice, settings, 'item').tax;
-        const total = currentPrice + tax;
+        const { tax, total } = purchaseCost(item, settings);
         const current = normalizeHero(s.rpg);
         if (current.owned.includes(item.id)) throw new Error('이미 가지고 있는 아이템이에요.');
         if (item.slot !== 'character' && !current.character) throw new Error('먼저 캐릭터를 구매해 주세요.');
@@ -92,24 +96,12 @@ export default function HeroShopPage() {
           throw new Error('상점 상품이 바뀌었어요. 지금 상점에 나온 아이템만 구매할 수 있어요.');
         }
         if (cashOf(s) < total) throw new Error('현금이 부족해요.');
-        const next = {
-          ...current,
-          owned: [...current.owned, item.id],
-          character: item.slot === 'character' && !current.character ? item.id : current.character,
-          equipment: { ...current.equipment },
-        };
-        if (item.slot === 'pet') next.pet = item.id;
-        else if (item.slot !== 'character' && !next.equipment[item.slot]) next.equipment[item.slot] = item.id;
-        tx.update(studentRef, { cash: roundCash(cashOf(s) - total), rpg: next });
-        if (tax > 0) {
-          tx.set(doc(db, 'classes', klass.id, 'taxLedger', TAX_LEDGER_ID), {
-            pending: increment(tax),
-            item: increment(tax),
-            updatedAt: Date.now(),
-          }, { merge: true });
-        }
+        tx.update(studentRef, { cash: roundCash(cashOf(s) - total), rpg: withHeroItem(current, item) });
+        addItemTax(tx, klass.id, tax);
       });
-      flash('ok', `'${item.name}' 구매 완료!`);
+      flash('ok', item.slot === 'pet' && keepsGrownPet(hero)
+        ? `'${item.name}' 구매 완료! 키우던 펫은 그대로 데리고 있어요. 보유 목록에서 바꿀 수 있어요.`
+        : `'${item.name}' 구매 완료!`);
     } catch (e) {
       flash('err', e.message);
     } finally {
@@ -165,13 +157,18 @@ export default function HeroShopPage() {
 
   const refund = async (item) => {
     if (refundBusyRef.current) return;
+    if (item.limited) {
+      flash('err', '한정 물건은 환불할 수 없어요.');
+      return;
+    }
     if (isEquipped(hero, item.id)) {
       flash('err', refundBlockedMessage(item));
       return;
     }
     const enhancement = heroEnhancementFor(hero, item.id);
     const refundPrice = Math.floor((refundBase(item.price, klass) + enhancement.invested) * 0.5);
-    if (!confirm(`'${item.name}'을(를) ${refundPrice}${klass.currency}에 환불할까요?`)) return;
+    const grown = item.slot === 'pet' && petCareOf(hero, item.id).xp > 0;
+    if (!confirm(`'${item.name}'을(를) ${refundPrice}${klass.currency}에 환불할까요?${grown ? '\n지금까지 키운 것도 사라져요. 다시 사면 아기부터 키워요.' : ''}`)) return;
     refundBusyRef.current = true;
     setBusyId(item.id);
     try {
@@ -197,7 +194,16 @@ export default function HeroShopPage() {
           ),
         };
         if (item.slot === 'pet' && next.pet === item.id) next.pet = null;
-        tx.update(studentRef, { cash: roundCash(cashOf(s) + refundResult), rpg: next });
+        // 환불한 펫의 성장 기록도 지운다. 다시 사면 아기부터 키운다.
+        if (next.petCare?.[item.id]) {
+          next.petCare = Object.fromEntries(Object.entries(next.petCare).filter(([petId]) => petId !== item.id));
+        }
+        tx.update(studentRef, {
+          cash: roundCash(cashOf(s) + refundResult),
+          rpg: next,
+          // 10강까지 올린 장비를 환불해도 기록 책의 「10강 성공」은 남긴다.
+          ...(currentEnhancement.level >= HERO_ENHANCEMENT_MAX_LEVEL ? { records: bumpRecord(s, 'enhance10') } : {}),
+        });
       });
       flash('ok', `${item.name} 환불 완료! 50%를 돌려받았어요.`);
     } catch (e) {
@@ -232,7 +238,9 @@ export default function HeroShopPage() {
         <div className="hero-shop-item-meta flex justify-center gap-1 my-1">
           <HeroRarityBadge item={item} />
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-500">{item.level}단계</span>
+          <ElementBadge element={itemElement(item)} />
         </div>
+        {limitedGotLabel(student, item.id) && <div className="hero-shop-item-power text-xs text-indigo-500">{limitedGotLabel(student, item.id)}</div>}
         <div className="hero-shop-item-power text-xs text-indigo-500">
           {item.slot === 'pet' ? <>보스전 크리티컬 {item.critChance}% · 치명타 시 2배</> : <>전투력 +{item.power}</>}
         </div>
@@ -250,7 +258,9 @@ export default function HeroShopPage() {
             >
               {equipped ? '장착 중 ✓' : '장착하기'}
             </button>
-            {equipped ? (
+            {item.limited ? (
+              <span className="block text-[10px] leading-tight text-gray-400">한정 물건은 환불할 수 없어요</span>
+            ) : equipped ? (
               <span className="block text-[10px] leading-tight text-gray-400">다른 {slotLabelOf(item)} 장착 후 환불 가능</span>
             ) : (
               <button onClick={() => refund(item)} disabled={busyId === item.id} className="text-xs text-rose-500 underline">
@@ -280,6 +290,7 @@ export default function HeroShopPage() {
         </div>
         <Link to="/student/hero" className="ml-auto text-sm text-indigo-500 underline">← 용사 화면</Link>
       </div>
+      <LimitedMerchant klass={klass} student={student} ownThumbs />
       <div className="flex gap-2">
         <button onClick={() => changeView('inventory')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'inventory' ? 'bg-emerald-500 text-white' : 'bg-white text-gray-500'}`}>내 인벤토리 ({inventoryItems.length})</button>
         <button onClick={() => changeView('shop')} className={`rounded-xl px-3 py-1.5 text-sm ${view === 'shop' ? 'bg-indigo-500 text-white' : 'bg-white text-gray-500'}`}>오늘 상점</button>
@@ -287,7 +298,7 @@ export default function HeroShopPage() {
       </div>
       {view === 'inventory' && (
         <div className="rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-          구매한 아이템만 모아 두었어요. 장착하거나 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요. 장착 중인 아이템은 같은 부위의 다른 장비를 장착한 뒤 환불할 수 있고, 강화한 아이템은 누적 강화 투자액도 환불가에 포함돼요.
+          구매한 아이템만 모아 두었어요. 장착하거나 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요. 장착 중인 아이템은 같은 부위의 다른 장비를 장착한 뒤 환불할 수 있고, 강화한 아이템은 누적 강화 투자액도 환불가에 포함돼요. 한정 물건은 환불할 수 없어요.
         </div>
       )}
       <div className="rounded-2xl bg-amber-50 text-amber-700 px-4 py-3 text-sm flex items-center gap-2 flex-wrap">
@@ -367,10 +378,10 @@ export default function HeroShopPage() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {(view === 'inventory'
-              ? HERO_ITEMS.filter((item) => item.slot === slot && hero.owned.includes(item.id))
+              ? inventoryItems.filter((item) => item.slot === slot)
               : view === 'shop'
                 ? HERO_ITEMS.filter((item) => item.slot === slot && shopIds.includes(item.id))
-                : HERO_ITEMS.filter((item) => item.slot === slot)
+                : listedItems.filter((item) => item.slot === slot)
             ).map((item) => card(item, view === 'inventory' || shopIds.includes(item.id)))}
           </div>
           {view === 'inventory' && !inventoryItems.some((item) => item.slot === slot) && (

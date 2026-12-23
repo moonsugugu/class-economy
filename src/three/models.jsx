@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
 import { B, Cy, Sp, Co, To } from './prims.jsx';
 
 /* =========================================================
@@ -541,6 +543,20 @@ function Trophy({ a = '#a16207' }) {
     </group>
   );
 }
+function Prizecup({ a = '#fbbf24', b = '#b45309' }) {
+  return (
+    <group>
+      <B p={[0, 0.1, 0]} s={[0.5, 0.2, 0.5]} c={b} />
+      <B p={[0, 0.24, 0]} s={[0.38, 0.08, 0.38]} c={b} />
+      <Cy p={[0, 0.31, 0]} rTop={0.05} rBot={0.13} h={0.06} c={a} m={0.6} />
+      <Cy p={[0, 0.39, 0]} rad={0.04} h={0.12} c={a} m={0.6} />
+      <Cy p={[0, 0.6, 0]} rTop={0.22} rBot={0.09} h={0.32} c={a} m={0.6} />
+      <To p={[0, 0.76, 0]} rad={0.21} tube={0.02} c={a} r={[Math.PI / 2, 0, 0]} m={0.6} />
+      <To p={[-0.23, 0.63, 0]} rad={0.08} tube={0.02} c={a} m={0.6} />
+      <To p={[0.23, 0.63, 0]} rad={0.08} tube={0.02} c={a} m={0.6} />
+    </group>
+  );
+}
 function Beanbag({ a = '#f472b6' }) {
   return (
     <group>
@@ -638,14 +654,30 @@ function Sunflower({ a = '#fbbf24' }) {
     </group>
   );
 }
-function Vegpatch({ a = '#7a4a24' }) {
+/* 텃밭 이랑 하나에 심은 작물 — stage 0 새싹 · 1 줄기 · 2 열매 */
+function Crop({ x, stage, color }) {
+  if (stage === 0) {
+    return [-0.05, 0.05].map((dx) => (
+      <Co key={dx} p={[x + dx, 0.27, 0]} rad={0.05} h={0.16} r={[0, 0, dx < 0 ? 0.5 : -0.5]} c="#4ade80" seg={8} />
+    ));
+  }
+  return (
+    <>
+      <Cy p={[x, 0.42, 0]} rad={0.03} h={0.46} c="#3f9d57" seg={8} />
+      <Co p={[x, 0.55, 0]} rad={0.16} h={0.34} c="#4ade80" seg={8} />
+      {/* 어느 쪽에서 봐도 보이게 앞뒤로 하나씩 */}
+      {stage === 2 && [-0.17, 0.17].map((z) => <Sp key={z} p={[x, 0.42, z]} rad={0.11} c={color} />)}
+    </>
+  );
+}
+function Vegpatch({ a = '#7a4a24', crop }) {
   return (
     <group>
       <B p={[0, 0.08, 0]} s={[1.8, 0.16, 0.85]} c={a} />
       {[-0.65, -0.22, 0.22, 0.65].map((x) => (
         <group key={x}>
           <B p={[x, 0.17, 0]} s={[0.28, 0.06, 0.7]} c="#5e3a1c" />
-          {[-0.22, 0, 0.22].map((z) => (
+          {crop ? <Crop x={x} stage={crop.stage} color={crop.color} /> : [-0.22, 0, 0.22].map((z) => (
             <Sp key={z} p={[x, 0.24, z]} rad={0.07} sc={[1, 0.8, 1]} c="#4ade80" />
           ))}
         </group>
@@ -1567,6 +1599,23 @@ const PetGhost = ({ a = '#e0e7ff' }) => (
   </group>
 );
 
+/** 용사 펫 — 스무 종이 함께 쓰는 네발 동물. 색만 다르고, 다 자라면(glow) 꼬리가 빛난다. */
+export const HeroPetModel = ({ main, accent, glow }) => (
+  <group>
+    <Sp p={[0, 0.18, -0.04]} rad={0.17} sc={[0.95, 0.85, 1.25]} c={main} />
+    {[[-0.09, 0.08], [0.09, 0.08], [-0.09, -0.16], [0.09, -0.16]].map(([x, z]) => (
+      <Sp key={`${x}${z}`} p={[x, 0.05, z]} rad={0.05} c={accent} />
+    ))}
+    <Sp p={[0, 0.34, 0.14]} rad={0.14} c={main} />
+    {[-0.08, 0.08].map((x) => (
+      <Co key={x} p={[x, 0.47, 0.12]} rad={0.05} h={0.12} c={accent} r={[0, 0, x < 0 ? 0.2 : -0.2]} seg={12} />
+    ))}
+    {/* 두 눈: 머리를 가로지르는 막대 하나의 양 끝만 보인다(도형을 아낀다). */}
+    <Cy p={[0, 0.37, 0.24]} rad={0.022} h={0.2} c="#26262b" r={[0, 0, Math.PI / 2]} seg={12} />
+    <Sp p={[0, 0.28, -0.28]} rad={0.055} sc={[1, 2, 1]} r={[-0.6, 0, 0]} c={accent} e={glow} />
+  </group>
+);
+
 export const PET_MODELS = {
   petDog: PetDog, petCat: PetCat, petHamster: PetHamster, petRabbit: PetRabbit,
   petChick: PetChick, petParrot: PetParrot, petTurtle: PetTurtle, petHedgehog: PetHedgehog,
@@ -1593,7 +1642,7 @@ Object.assign(MODELS, {
 Object.assign(MODELS, {
   mirror: Mirror, dresser: Dresser, kitchenset: Kitchenset, cattower: Cattower,
   globe: Globe, telescope: Telescope, robotoy: Robotoy, dollhouse: Dollhouse,
-  trophy: Trophy, beanbag: Beanbag,
+  trophy: Trophy, prizecup: Prizecup, beanbag: Beanbag,
   tree: Tree, treefruit: Treefruit, pine: Pine, bigtree: Bigtree, bush: Bush,
   bushflower: Bushflower, flowerbed: Flowerbed, sunflower: Sunflower, vegpatch: Vegpatch,
   pond: Pond, pool: Pool, swingset: Swingset, slide: Slide, seesaw: Seesaw,
@@ -2065,9 +2114,43 @@ Object.assign(MODELS, {
   greenhouse: Greenhouse, gbridge: Gbridge, treehouse: Treehouse, hopscotch: Hopscotch, ministage: Ministage,
 });
 
-export function FurnitureModel({ model, colors = {} }) {
+/** crop: 텃밭(vegpatch)에 심은 작물 {stage, color}. 다른 가구에는 넘기지 않는다. */
+export function FurnitureModel({ model, colors = {}, crop }) {
   const M = MODELS[model];
-  return M ? <M {...colors} /> : null;
+  return M ? <M {...colors} crop={crop} /> : null;
+}
+
+/** 보물찾기 상자 — 살짝 떠올랐다 내려오고, 둘레의 작은 빛이 천천히 돈다. 광원은 쓰지 않는다. */
+export function TreasureBox() {
+  const box = useRef();
+  const lights = useRef();
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime;
+    if (box.current) box.current.position.y = 0.05 + Math.sin(t * 2.4) * 0.04;
+    if (lights.current) {
+      lights.current.rotation.y = t * 0.9;
+      lights.current.scale.setScalar(1 + Math.sin(t * 3) * 0.12);
+    }
+  });
+  return (
+    <group>
+      <group ref={box}>
+        <B p={[0, 0.15, 0]} s={[0.5, 0.3, 0.36]} c={WOOD} />
+        <B p={[0, 0.36, 0]} s={[0.54, 0.12, 0.4]} c={DARKWOOD} />
+        <B p={[0, 0.28, 0.2]} s={[0.12, 0.14, 0.04]} c="#fbbf24" e="#fde68a" />
+      </group>
+      <group ref={lights} position={[0, 0.5, 0]}>
+        {[0, 1, 2].map((i) => (
+          <Sp key={i} p={[Math.cos(i * 2.1) * 0.38, i * 0.1, Math.sin(i * 2.1) * 0.38]} rad={0.028} c="#fde68a" e="#fde68a" />
+        ))}
+      </group>
+      {/* 손가락으로 누르기 쉽게 상자보다 조금 넓은 보이지 않는 판정 */}
+      <mesh position={[0, 0.3, 0]}>
+        <boxGeometry args={[0.85, 0.75, 0.85]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+    </group>
+  );
 }
 
 /* =========================================================

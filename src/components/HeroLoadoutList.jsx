@@ -3,6 +3,8 @@ import {
   bossCriticalChance, criticalDamageBonus, formatHeroSpecialStats,
   heroEnhancementFor, heroEnhancementStats, heroItemPower,
 } from '../lib/hero';
+import { itemElement } from '../lib/heroFight.js';
+import ElementBadge from './ElementBadge.jsx';
 import { HeroItemVisual } from './HeroItemVisual.jsx';
 
 // 부위별 장착 장비(6칸)와 펫을 "그 칸에 장착한 아이템의 등급" 배지와 함께 보여줍니다.
@@ -55,6 +57,7 @@ function SlotCard({ hero, slot, label, item, onSelect }) {
         <div className="hero-slot-meta">
           {item.level}단계 {isPet ? '펫' : '장비'}
           {enhancement.level > 0 && <b> · +{enhancement.level}강</b>}
+          <ElementBadge element={itemElement(item)} className="ml-2" />
         </div>
         {chips.length > 0 && (
           <div className="hero-slot-chips">

@@ -7,6 +7,11 @@ import { MARKET_PATH, advance, makeCustomStock, makeInitialMarket } from '../lib
 import { SHOP_PRESETS } from '../lib/shopPresets.js';
 import { JOB_PRESETS } from '../lib/jobs.js';
 import { LOAN_TERM_MS } from '../lib/loans.js';
+import { CONTEST_THEMES } from '../lib/spacePlus.js';
+import { heroBattlePower, heroDateKey } from '../lib/hero.js';
+import { attackRaid, autoTeams, newSummonRaid, newTeamRaid } from '../lib/teamRaid.js';
+import { placeInClassSpace } from '../lib/classSpace.js';
+import { periodKeys } from '../lib/util.js';
 import {
   DEFAULT_LOTTERY_DISTRIBUTION_RATE, DEFAULT_LOTTERY_PRICE, DEFAULT_LOTTERY_PRIZE,
   DEFAULT_LOTTERY_RECIPIENTS, DEFAULT_LOTTERY_SUPPORT_RATE, DEFAULT_LOTTERY_WIN_PROBABILITY,
@@ -26,11 +31,68 @@ const STUDENTS = [
   ['s7', '윤하람', '🐶', 640, 200, '교실 환경미화원', {}],
   ['s8', '한지우', '🐧', 1020, 0, null, {}],
 ];
+// 용사키우기(학생 「용사키우기」). 여기 없는 학생은 아직 시작하지 않은 상태로 둔다.
+const hero = (name, character, clearedLevel, equipment, pet = null, extra = {}) => ({
+  character, pet, name, nameChangeCount: 1, clearedLevel, equipment,
+  owned: [character, ...Object.values(equipment), ...(pet ? [pet] : [])],
+  enhancements: {}, bossProgress: {}, ...extra,
+});
+const HEROES = {
+  [DEMO_STUDENT_ID]: hero('하나별', 'hero_female', 12, {
+    helmet: 'hero_helmet_iron', weapon: 'hero_weapon_iron', armor: 'hero_armor_chain',
+    gloves: 'hero_gloves_6', shoes: 'hero_shoes_boots', accessory: 'hero_accessory_ruby',
+  }, 'hero_pet_2', {
+    tickets: 2, enhancements: { hero_weapon_iron: { level: 3, invested: 60, attempts: 3, specialAbility: null } },
+    petCare: { hero_pet_2: { xp: 25, date: '', fed: 0, petted: false } }, // 「자람」 단계
+    monsterLog: { slime: 5, bat: 4, goblin: 3 }, // 다음 몬스터(불꽃 게)는 한 번 싸워 보면 버릇이 보인다
+  }),
+  s2: hero('두리번', 'hero_male', 4, { helmet: 'hero_helmet_2', weapon: 'hero_weapon_3', armor: 'hero_armor_2' }),
+  s3: hero('세찬바람', 'hero_male', 27, {
+    helmet: 'hero_helmet_knight', weapon: 'hero_weapon_flame', armor: 'hero_armor_knight',
+    gloves: 'hero_gloves_11', shoes: 'hero_shoes_wing', accessory: 'hero_accessory_11',
+  }, 'hero_pet_8'),
+  s6: hero('민첩이', 'hero_male', 8, {
+    helmet: 'hero_helmet_5', weapon: 'hero_weapon_5', armor: 'hero_armor_5',
+    gloves: 'hero_gloves_5', shoes: 'hero_shoes_5',
+  }),
+};
+
+// 학생들의 공간(학생 「내 공간」). "행-열" 은 가구의 왼쪽 위 칸이고, 놓은 가구도 보관함(inventory)에 들어 있다.
+const ROOMS = {
+  [DEMO_STUDENT_ID]: {
+    '0-0': 'room_bed', '0-2': 'room_sofa', '0-4': 'room_lamp', '0-5': 'room_books', '0-7': 'room_plant_big',
+    '2-3': 'room_basketballrug', '3-6': 'room_bear',
+  },
+  s2: { '0-1': 'room_books', '0-2': 'room_books_white', '1-4': 'room_chair_pink', '0-6': 'room_lamp_pink' },
+  s3: { '0-0': 'room_sofa_blue', '0-3': 'room_books', '0-7': 'room_clock', '2-2': 'room_rug_blue' },
+  s6: { '0-2': 'room_books', '0-3': 'room_table', '1-3': 'room_chair', '0-7': 'room_plant' },
+};
+const GARDENS = {
+  [DEMO_STUDENT_ID]: { '1-1': 'garden_veg', '1-4': 'garden_veg', '3-1': 'garden_veg' },
+  s3: { '2-2': 'garden_veg', '0-6': 'garden_tree' },
+};
+// 텃밭에 심은 작물. 김하나는 다 자란 방울토마토와 자라는 호박(나머지 한 칸은 비었다), 박세찬은 물이 필요한 당근.
+const CROPS = {
+  [DEMO_STUDENT_ID]: { 'garden:1-1': ['tomato', 2], 'garden:1-4': ['pumpkin', 2] },
+  s3: { 'garden:2-2': ['carrot', 1] },
+};
+// 보관함에 남겨 둔 가구 — 우리 반 공간에 바로 내 볼 수 있다.
+const SPARES = { [DEMO_STUDENT_ID]: ['class_plant', 'room_globe'] };
+// 우리 반 공간에 놓인 가구 [칸, 가구, 놓은 학생]. 학급 게시판은 두 칸을 덮는다.
+const CLASS_SPACE = [
+  ['0-3', 'class_notice', 's3'], ['0-7', 'class_library', 's2'], ['4-5', 'room_roundtable', 's6'], ['2-10', 'class_aquarium', DEMO_STUDENT_ID],
+];
+const TEAMS = autoTeams(STUDENTS.map((s) => s[0]), 2);
+const powerOf = (id) => heroBattlePower(HEROES[id]);
+const placed = (map = {}) => Object.fromEntries(Object.entries(map).map(([key, id]) => [key, { id, rot: 0 }]));
+
 const nameOf = (id) => STUDENTS.find((s) => s[0] === id)[1];
 
 export function seed(now = Date.now()) {
   const C = `classes/${DEMO_CLASS_ID}`;
   const docs = {};
+  const weekKey = periodKeys(new Date(now)).w;
+  const today = heroDateKey(new Date(now));
 
   // 학급 (선생님 화면 「학급 만들기」·「설정」)
   docs[C] = {
@@ -39,6 +101,8 @@ export function seed(now = Date.now()) {
     lotteryPrice: DEFAULT_LOTTERY_PRICE, lotteryWinProbability: DEFAULT_LOTTERY_WIN_PROBABILITY, lotteryPrize: DEFAULT_LOTTERY_PRIZE,
     lotterySupportRate: DEFAULT_LOTTERY_SUPPORT_RATE, lotterySupportRecipients: DEFAULT_LOTTERY_RECIPIENTS,
     lotteryDistributionRate: DEFAULT_LOTTERY_DISTRIBUTION_RATE, lotterySupportFund: 0,
+    decoContest: { weekKey, theme: CONTEST_THEMES[0], status: 'voting', winners: [] },
+    teams: TEAMS.teams, classSpaceGoal: 10, classSpaceRewardText: '다 채우면 자유 시간 10분',
     createdAt: now - 30 * DAY,
   };
 
@@ -59,11 +123,38 @@ export function seed(now = Date.now()) {
     docs[`${C}/students/${id}`] = {
       pin: '0000', name, cash, krw: 0, usd: 0, deposit, depositLastAt: now - 3 * DAY,
       avatar: { base: face, hat: null, face: null, acc: null },
-      inventory: [], room: {}, garden: {}, classroom: {}, cafe: {}, walking: [],
+      inventory: [...Object.values(ROOMS[id] || {}), ...Object.values(GARDENS[id] || {}), ...(SPARES[id] || [])],
+      room: placed(ROOMS[id]), garden: placed(GARDENS[id]), classroom: {}, cafe: {}, walking: [],
       jobId: job ? job.id : null, jobName: job ? job.name : null, jobEmoji: job ? job.emoji : null, jobSalary: job ? job.salary : 0,
-      roomLikes: [], holdings,
+      roomLikes: [], holdings, teamId: TEAMS.assign[id],
+      ...(HEROES[id] ? { rpg: HEROES[id] } : {}),
+      ...(CROPS[id] ? { crops: Object.fromEntries(Object.entries(CROPS[id]).map(([key, [seedId, growth]]) => [key, { seed: seedId, growth, at: now - 4 * DAY }])) } : {}),
+      ...(id === DEMO_STUDENT_ID ? { records: { wins: 49 } } : {}), // 한 판만 더 이기면 「50번 승리」
       createdAt: now - 20 * DAY + i,
     };
+  });
+
+  // 꾸미기 대회 출품작과 표 (학생 「내 공간」·대회 화면, 선생님 「용사·공간」)
+  ['s2', 's3', 's6'].forEach((sid, i) => {
+    docs[`${C}/decoEntries/${sid}`] = { sid, weekKey, name: nameOf(sid), spaceId: 'room', map: placed(ROOMS[sid]), wallId: null, floorId: null, at: now - (90 - i * 10) * MIN };
+  });
+  [['s4', ['s3', 's6']], ['s5', ['s3']], ['s7', ['s6', 's3', 's2']]].forEach(([sid, picks]) => {
+    docs[`${C}/decoVotes/${sid}`] = { sid, weekKey, picks };
+  });
+
+  // 모둠 보스와 소환 보스 (학생 「보스레이드」, 선생님 「용사·공간」) — 김하나는 아직 공격하지 않아 바로 눌러 볼 수 있다
+  const hit = (raid, studentId) => attackRaid({ raid, studentId, power: powerOf(studentId), today, now }).raid;
+  TEAMS.teams.forEach(({ id }) => {
+    const heroes = Object.keys(HEROES).filter((sid) => TEAMS.assign[sid] === id);
+    docs[`${C}/teamRaids/${id}`] = hit(newTeamRaid(heroes.map(powerOf), weekKey), heroes.find((sid) => sid !== DEMO_STUDENT_ID));
+  });
+  docs[`${C}/summonRaids/${today}`] = hit(newSummonRaid(Object.keys(HEROES).map(powerOf), 0, today), 's2');
+
+  // 우리 반 공간 (학생 「놀러가기」, 선생님 「용사·공간」) — 낸 가구는 보관함에서 빠져 있다
+  const space = [];
+  CLASS_SPACE.forEach(([cell, itemId, sid], i) => {
+    const { writes } = placeInClassSpace({ entries: space, cell, itemId, student: { inventory: [itemId] }, myId: sid, myName: nameOf(sid), now: now - (60 - i * 10) * MIN });
+    writes.forEach((write) => { docs[`${C}/classSpace/${write.cell}`] = write.data; space.push({ ...write.data, cell: write.cell }); });
   });
 
   // 주식 시장 (선생님 「주식」) — 시세를 몇 번 움직여 둬야 작은 그래프가 그려진다

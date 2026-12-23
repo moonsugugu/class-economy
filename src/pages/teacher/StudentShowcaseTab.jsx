@@ -5,7 +5,8 @@ import { fmt } from '../../lib/util';
 import { isActiveStudent } from '../../lib/studentState';
 import { ITEM_MAP, normalizeRoom } from '../../lib/items';
 import { SPACE_TABS, isSpaceUnlocked, spaceConfig } from '../../lib/spaces';
-import { HERO_ITEM_MAP, HERO_SLOTS, heroBattlePower, heroDisplayName, normalizeHero } from '../../lib/hero';
+import { HERO_ITEM_MAP, HERO_SLOTS, heroBattlePower, heroDisplayName, heroPetLook, normalizeHero } from '../../lib/hero';
+import { sceneCrops } from '../../lib/garden';
 import RoomScene from '../../three/RoomScene.jsx';
 import HeroCardVisual from '../../components/HeroCardVisual.jsx';
 import HeroLoadoutList from '../../components/HeroLoadoutList.jsx';
@@ -191,6 +192,8 @@ export default function StudentShowcaseTab({ klass }) {
                     wallId={selected.roomSkin?.wall}
                     floorId={selected.roomSkin?.floor}
                     companions={companions}
+                    heroPet={heroPetLook(selected.rpg)}
+                    crops={sceneCrops(selected, space)}
                     height="52vh"
                   />
                 </>

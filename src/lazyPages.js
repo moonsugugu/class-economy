@@ -10,6 +10,9 @@ const load = {
   heroShop: () => import('./pages/student/HeroShopPage.jsx'),
   heroDuel: () => import('./pages/student/HeroDuelPage.jsx'),
   raid: () => import('./pages/student/BossRaidPage.jsx'),
+  records: () => import('./pages/student/RecordsPage.jsx'),
+  contest: () => import('./pages/student/ContestPage.jsx'),
+  classSpace: () => import('./pages/student/ClassSpacePage.jsx'),
   demo: () => import('./pages/DemoRoom.jsx'),
 };
 
@@ -20,9 +23,12 @@ export const HeroPage = lazy(load.hero);
 export const HeroShopPage = lazy(load.heroShop);
 export const HeroDuelPage = lazy(load.heroDuel);
 export const BossRaidPage = lazy(load.raid);
+export const RecordsPage = lazy(load.records);
+export const ContestPage = lazy(load.contest);
+export const ClassSpacePage = lazy(load.classSpace);
 export const DemoRoom = lazy(load.demo);
 
 /** 학생 화면이 한가할 때 미리 받아 둔다 — 메뉴를 눌렀을 때 기다리지 않게. */
 export function preloadStudentPages() {
-  ['hero', 'heroShop', 'heroDuel', 'raid', 'room', 'visit'].forEach((name) => load[name]().catch(() => {}));
+  ['hero', 'heroShop', 'heroDuel', 'raid', 'records', 'room', 'visit', 'contest', 'classSpace'].forEach((name) => load[name]().catch(() => {}));
 }

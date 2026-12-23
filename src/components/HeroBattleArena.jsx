@@ -18,6 +18,14 @@ export default function HeroBattleArena({ hero, power = 0, monster, phase = 'idl
   // 보스에게 피해만 준 판은 단계가 넘어가지 않으니 "다음 단계로 전진"이라고 하지 않는다.
   const bossHit = phase === 'win' && monster.boss && battleFx && !battleFx.bossDefeated;
   const title = bossHit ? '보스에게 피해를 입혔어요!' : (phaseText[phase] || phaseText.idle);
+  const notes = (phase === 'win' || phase === 'lose') && battleFx
+    ? [
+      battleFx.multiplier > 1 && `보상 ${battleFx.multiplier}배`,
+      battleFx.paidBy === 'ticket' && '전투권 사용',
+      battleFx.potion && '물약 사용',
+      battleFx.pathText,
+    ].filter(Boolean)
+    : [];
   return (
     <section className="battle-arena hero-battle-card rounded-[2rem] border border-indigo-300/30 p-4 shadow-xl sm:p-6">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -84,6 +92,10 @@ export default function HeroBattleArena({ hero, power = 0, monster, phase = 'idl
         <span className={`h-2 w-2 rounded-full ${phase === 'win' ? 'bg-emerald-600' : phase === 'lose' ? 'bg-rose-600' : phase === 'idle' ? 'bg-slate-300' : 'bg-amber-600 animate-pulse'}`} />
         {title}
       </div>
+      {(phase === 'win' || phase === 'lose') && battleFx?.stanceText && (
+        <div className="mt-1 text-center text-sm font-bold text-white">{battleFx.stanceText}</div>
+      )}
+      {notes.length > 0 && <div className="mt-1 text-center text-xs font-bold text-cyan-200">{notes.join(' · ')}</div>}
     </section>
   );
 }

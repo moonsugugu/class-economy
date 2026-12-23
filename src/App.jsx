@@ -15,7 +15,7 @@ import MissionsPage from './pages/student/MissionsPage.jsx';
 import PaymentRequestPage from './pages/student/PaymentRequestPage.jsx';
 import LotteryPage from './pages/student/LotteryPage.jsx';
 import {
-  TeacherDashboard, RoomPage, VisitPage, HeroPage, HeroShopPage, HeroDuelPage, BossRaidPage, DemoRoom,
+  TeacherDashboard, RoomPage, VisitPage, HeroPage, HeroShopPage, HeroDuelPage, BossRaidPage, RecordsPage, ContestPage, ClassSpacePage, DemoRoom,
 } from './lazyPages.js';
 
 // 미리보기 띠와 안내는 미리보기에서만 받는다
@@ -82,6 +82,9 @@ export default function App() {
         <Route path="hero/shop" element={<HeroShopPage />} />
         <Route path="hero/duel" element={<HeroDuelPage />} />
         <Route path="hero/raid" element={<BossRaidPage />} />
+        <Route path="records" element={<RecordsPage />} />
+        <Route path="contest" element={<ContestPage />} />
+        <Route path="class-space" element={<ClassSpacePage />} />
       </Route>
       <Route path="/demo" element={<DemoRoom />} />
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -50,6 +50,7 @@ npm run dev
 - **알림**: 학생 구매 실시간 알림 → "지급 완료" 처리
 - **주식**: "주식 시장 열기"로 40개 종목 생성, 실제 시세 불러오기 및 수동/자동(1분 59초) 시세 변동. 하루 변동 횟수는 최대 25회
 - **버그 신고·건의함**: 담임 화면에서 개발자 이메일 작성 창을 열고, `xdaethx@naver.com` 계정은 전체 학급 수신함을 별도 확인
+- **용사·공간**: 오늘 보상 2배 단추, 요일 규칙 켜기/끄기, 미션 승인 때 주는 전투권과 하루에 쓸 수 있는 전투권 장수. 항목마다 바로 저장. 모둠 나누기와 모둠 보스 순위, 오늘의 보스 소환, 우리 반 공간 목표·치우기, 의뢰 보너스도 여기서 정함
 - **설정**: 화폐 단위(미소·달란트 등), 월급 금액, 예금/적금 이율, 주식 횟수, 용사 전투 횟수·승패 보상, 상점·내 공간·용사 아이템 물가(단위/퍼센트), 거래별 공동기금 세율
 
 ### 학생 화면 (하단 탭)
@@ -67,11 +68,39 @@ npm run dev
 classes/{classId}
   ├─ code, name, teacherUid, currency, salary, depositRate, savingsRate, tickLimit
   ├─ heroBattleLimit, heroWinReward, heroLoseReward — 용사 전투 설정
+  ├─ heroEvents{doubleReward,merchant} — 선생님 단추를 누른 날짜(YYYY-MM-DD). 오늘 날짜일 때만 켜진 것으로 본다
+  ├─ heroDayRules, heroMissionTickets, heroTicketLimit — 요일 규칙(없으면 켬), 미션 승인 때 주는 전투권(0~5, 기본 2), 하루에 쓸 수 있는 전투권(0~10, 기본 5)
+  ├─ decoContest{weekKey,theme,status(open|voting|closed|cancelled),winners[{sid,name,votes,rank}]} — 꾸미기 대회(weekKey 는 대회마다 다른 열쇠, 단계는 선생님이 넘김)
+  ├─ decoPrize, treasureReward, harvestSell — 대회 1등 상금(기본 0, 2등 절반·3등 4분의 1), 보물 하나의 보상(0~20, 기본 2), 수확물 팔기(없으면 켬)
+  ├─ teams[{id,name}], teamRaidPrize, questBonus — 모둠 목록, 모둠 보스를 잡으면 공격한 모둠원이 한 사람씩 받는 돈(기본 0), 의뢰 2개를 끝내면 더 주는 돈(0~50, 기본 3)
+  ├─ classSpaceGoal, classSpaceRewardText — 우리 반 공간의 목표 개수(기본 0 = 목표 없음)와 보상 글(40자, 글로만 보여 줌)
   ├─ priceInflationMode, priceInflationValue — 아이템 물가 상승 설정(기존 가격에 추가)
   ├─ taxRate, taxSalaryRate, taxShopRate, taxSeatRate, taxItemRate — 거래별 세율 설정
   ├─ taxStockBuyRate, taxStockSellRate — 호환용 필드(현재 매수 0%, 매도 이익 5% 고정)
   ├─ taxLedger/pending — 아직 공동기금에 반영하지 않은 세금 누적 원장
-  ├─ students/{studentId}   — name, cash, deposit, depositLastAt, avatar, profileOwned, inventory, room, holdings, rpg, heroDuel
+  ├─ students/{studentId}   — name, cash, deposit, depositLastAt, avatar, profileOwned, inventory, room, holdings, rpg, heroDuel, records, recordClaims
+  │    ├─ rpg.tickets, rpg.ticketUse{date,used}, rpg.freeRetry{date,used} — 전투권(최대 10장), 오늘 쓴 전투권, 목요일 무료 재도전
+  │    ├─ rpg.collected[] — 한 번이라도 가졌던 용사 아이템(환불해도 남음)
+  │    ├─ rpg.titles[], rpg.title, rpg.frames[], rpg.frame — 기록 책에서 받은 칭호·카드 테두리와 지금 고른 것
+  │    ├─ rpg.monsterLog{몬스터 종: 싸운 횟수} — 1번 싸우면 그 종이 자주 쓰는 자세를 보여 준다
+  │    ├─ rpg.path{단계: 길id} — 갈림길 지도에서 지나온 길(main·treasure·trap), 지금 단계에서 쉼터를 썼으면 rest(선생님이 단계를 초기화하면 지움)
+  │    ├─ rpg.petCare{펫id: {xp,date,fed,petted}} — 펫 성장 점수와 오늘 한 돌보기(펫을 환불하면 그 칸도 지움)
+  │    ├─ rpg.potions — 물약(0~10). 쓰면 그 판 승률 +10%p
+  │    ├─ crops{"공간:칸": {seed,growth,at}} — 정원 텃밭에 심은 작물과 자란 날 수
+  │    ├─ gardenWater{date,self,helper}, waterHelp{date,hosts[]} — 오늘 내 정원에 물을 줬는지와 도와준 친구, 내가 도와준 친구들
+  │    ├─ treasure{date,found[]} — 오늘 보물을 찾은 친구 방
+  │    ├─ limitedGot{아이템id: 날짜} — 한정 상인에게서 산 물건과 산 날짜(물건마다 한 번, 환불 안 됨)
+  │    ├─ daily{date,c{의뢰id: 횟수},claimed[],bonus} — 오늘의 의뢰 진행·받은 보상·보너스를 받았는지(날짜가 바뀌면 처음부터)
+  │    ├─ teamId — 속한 모둠. 학급의 teams 에 없는 값이면 모둠이 없는 것으로 본다
+  │    ├─ teamRaidDay — 모둠 보스를 마지막으로 공격한 날(모둠을 옮겨도 하루 한 번)
+  │    ├─ records{wins,bossKills,duelWins,raidHits,guestbooks} — 기록 책 누적 횟수
+  │    └─ recordClaims{기록id: 날짜} — 보상을 받은 기록(한 번만)
+  ├─ decoEntries/{studentId} — 대회 출품작 사본: sid, weekKey, name, spaceId, map, wallId, floorId, at (다음 대회에 덮어씀)
+  ├─ decoVotes/{studentId}  — sid, weekKey, picks[] (3개까지)
+  ├─ decoHall/{weekKey}     — 1등 출품작 사본: weekKey, theme, sid, name, spaceId, map, wallId, floorId, votes
+  ├─ teamRaids/{모둠id}     — 모둠 보스: weekKey, maxHp, hp, damage{학생id: 피해}, attacked{학생id: 날짜}, defeatedAt, prize(쓰러뜨린 때의 상금) (주가 바뀌면 덮어씀)
+  ├─ summonRaids/{날짜}     — 소환 보스: date, maxHp, hp, damage, attacked, reward, defeatedAt (선생님이 소환한 날에만 생김)
+  ├─ classSpace/{행-열}     — 우리 반 공간. 가구의 첫 칸은 id(가구 id), rot, by, byName, at / 그 가구가 덮는 나머지 칸은 part(첫 칸)
   ├─ products/{productId}   — name, emoji, imageUrl, price, qty, subtotal, tax
   ├─ purchases/{purchaseId} — studentName, productName, price, status(pending|done)
   ├─ accounts/{accountId}   — 적금: studentId, amount, rate, days, startAt, status

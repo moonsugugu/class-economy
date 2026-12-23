@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
+import { HERO_TICKET_MAX, addHeroTickets, heroMissionTickets, heroTickets } from '../../lib/heroPlus.js';
 import Icon from '../../components/Icon.jsx';
 
 const missionPath = (classId) => collection(db, 'classes', classId, 'missions');
@@ -130,6 +131,8 @@ export default function MissionsTab({ klass }) {
     if (submission.status !== 'submitted') return;
     setBusy(`approve-${submission.id}`);
     let paidReward = 0;
+    let paidTickets = 0;
+    const tickets = heroMissionTickets(klass);
     try {
       await runTransaction(db, async (tx) => {
         const submissionRef = doc(db, 'classes', klass.id, 'missionSubmissions', submission.id);
@@ -145,10 +148,19 @@ export default function MissionsTab({ klass }) {
         const reward = Math.max(0, Math.floor(Number(missionSnap.data()?.reward) || 0));
         paidReward = reward;
         const student = studentSnap.data() || {};
-        tx.update(studentRef, { cash: (Number(student.cash) || 0) + reward });
+        const patch = { cash: (Number(student.cash) || 0) + reward };
+        if (tickets > 0) {
+          const nextTickets = addHeroTickets(student.rpg, tickets);
+          paidTickets = nextTickets - heroTickets(student.rpg);
+          patch.rpg = { ...(student.rpg || {}), tickets: nextTickets };
+        }
+        tx.update(studentRef, patch);
         tx.update(submissionRef, { status: 'approved', rewardPaid: reward, approvedAt: Date.now() });
       });
-      flash(`${submission.studentName || '학생'}에게 미션 상금 ${fmt(paidReward)}을 지급했습니다.`);
+      const ticketNote = !tickets ? ''
+        : paidTickets ? ` 전투권 ${paidTickets}장도 주었습니다.`
+          : ` 전투권은 이미 ${HERO_TICKET_MAX}장이라 더 주지 않았습니다.`;
+      flash(`${submission.studentName || '학생'}에게 미션 상금 ${fmt(paidReward)}을 지급했습니다.${ticketNote}`);
     } catch (error) {
       flash(`상금 지급 실패: ${error.message}`);
     } finally {

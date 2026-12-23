@@ -1,6 +1,7 @@
 import maleHeroBaseArt from '../assets/hero-guardian-male-base-cutout.webp';
 import femaleHeroBaseArt from '../assets/hero-guardian-female-base-cutout.webp';
 import neonFoxPetArt from '../assets/hero-pet-neon-fox-cutout.webp';
+import { petCareOf, petGrowthPower, petStage } from './heroPet.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -283,6 +284,38 @@ const gearItems = HERO_SLOTS.flatMap(([slot]) => {
   });
 });
 
+// 한정 상인만 파는 장비 — 부위마다 둘(희귀·엘리트 수준). 오늘 상점 목록(HERO_GEAR_BY_SLOT·HERO_ITEMS)에는 넣지 않는다.
+const LIMITED_SERIES = [
+  { key: 'star', label: '별무리', level: 9, palette: { main: '#0f766e', accent: '#fde047', glow: '#fef9c3', dark: '#134e4a' } },
+  { key: 'dawn', label: '새벽빛', level: 14, palette: { main: '#b45309', accent: '#fecdd3', glow: '#ffedd5', dark: '#431407' } },
+];
+const LIMITED_NOUNS = { helmet: '투구', weapon: '검', armor: '갑옷', gloves: '장갑', shoes: '신발', accessory: '목걸이' };
+const LIMITED_ELEMENTS = ['fire', 'water', 'grass']; // heroFight.js 의 ELEMENTS 와 같은 순서
+export const HERO_LIMITED_GEAR = LIMITED_SERIES.flatMap((series) => HERO_SLOTS.map(([slot], slotIndex) => {
+  const { level } = series;
+  const index = level - 1;
+  const rarity = rarityOfLevel(level);
+  const same = gearItems.filter((item) => item.slot === slot && item.rarity === rarity);
+  return {
+    id: `hero_ltd_${series.key}_${slot}`,
+    slot,
+    level,
+    rarity,
+    rarityLabel: HERO_RARITIES[rarity].label,
+    visualKey: `${slot}-${Math.ceil(level / 5)}`,
+    name: `${series.label} ${LIMITED_NOUNS[slot]}`,
+    emoji: GEAR_EMOJIS[slot][index],
+    visual: { ...visualForItem(slot, level, rarity, index), ...series.palette },
+    // 같은 등급 평균값의 1.3배
+    price: Math.round((same.reduce((sum, item) => sum + item.price, 0) / same.length) * 1.3),
+    power: POWER_BY_SLOT[slot][index],
+    specialStats: specialStatsFor(slot, level, rarity),
+    limited: true,
+    // 같은 단계의 보통 장비와 다른 속성이라 세트를 맞추는 데 쓸모가 있다.
+    element: LIMITED_ELEMENTS[(slotIndex + level + 1) % 3],
+  };
+}));
+
 const PET_NAMES = [
   '루미 슬라임', '네온 폭스', '코랄 바다표범', '모스 판다', '블레이즈 캣',
   '문쉐이드 울프', '브램블 디어', '볼트 호크', '젬 터틀', '프로스트 펭귄',
@@ -323,7 +356,7 @@ const petItems = Array.from({ length: 20 }, (_, index) => {
 
 export const HERO_PETS = petItems;
 export const HERO_ITEMS = [...HERO_CHARACTERS, ...gearItems, ...petItems];
-export const HERO_ITEM_MAP = Object.fromEntries(HERO_ITEMS.map((item) => [item.id, item]));
+export const HERO_ITEM_MAP = Object.fromEntries([...HERO_ITEMS, ...HERO_LIMITED_GEAR].map((item) => [item.id, item]));
 export const HERO_GEAR_BY_SLOT = Object.fromEntries(HERO_SLOTS.map(([slot]) => [
   slot, gearItems.filter((item) => item.slot === slot),
 ]));
@@ -447,6 +480,9 @@ export function normalizeHero(raw = {}) {
     equipment,
     enhancements,
     bossProgress,
+    // 한 번이라도 가졌던 아이템. 환불해도 남겨서 기록 보상을 사고 환불하기로 다시 받지 못하게 한다.
+    collected: [...new Set([...(Array.isArray(source.collected) ? source.collected : []), ...owned])]
+      .filter((id) => HERO_ITEM_MAP[id]),
     clearedLevel: clamp(Number(source.clearedLevel) || 0, 0, 100),
     battleDate: source.battleDate || '',
     battleCount: Math.max(0, Number(source.battleCount) || 0),
@@ -459,29 +495,45 @@ export function normalizeHero(raw = {}) {
   };
 }
 
-export function heroDisplayName(raw) {
+/** 데리고 있는 펫의 모습: 아이템·성장 단계·크기. 펫이 없으면 null. 카드 그림과 내 공간의 3D 펫이 같이 쓴다. */
+export function heroPetLook(raw) {
   const hero = normalizeHero(raw);
-  return [heroTitleFor(hero.clearedLevel), hero.name || '용사'].filter(Boolean).join(' ');
+  const item = HERO_ITEM_MAP[hero.pet];
+  if (!item || item.slot !== 'pet') return null;
+  const stage = petStage(petCareOf(hero).xp);
+  return {
+    item, stage: stage.id, stageName: stage.name, scale: stage.scale,
+    main: item.visual.main, accent: item.visual.accent, glow: item.visual.glow,
+  };
 }
 
-export function heroPower(raw) {
+export function heroDisplayName(raw) {
+  const hero = normalizeHero(raw);
+  // 기록 책에서 받은 칭호를 골랐으면 그것을, 아니면 지금처럼 단계 칭호를 붙인다.
+  const title = Array.isArray(hero.titles) && hero.titles.includes(hero.title) ? hero.title : heroTitleFor(hero.clearedLevel);
+  return [title, hero.name || '용사'].filter(Boolean).join(' ');
+}
+
+/** boost: 요일 규칙처럼 칸마다 곱할 배수 `{weapon: 2}`. 없으면 평소 전투력. */
+export function heroPower(raw, boost = null) {
   const hero = normalizeHero(raw);
   const character = HERO_ITEM_MAP[hero.character];
   const characterPower = heroItemPower(character, heroEnhancementFor(hero, hero.character));
   const gearPower = HERO_SLOTS.reduce((total, [slot]) => {
     const id = hero.equipment[slot];
     const item = HERO_ITEM_MAP[id];
-    return total + (item?.slot === slot ? heroItemPower(item, heroEnhancementFor(hero, id)) : 0);
+    return total + (item?.slot === slot ? heroItemPower(item, heroEnhancementFor(hero, id)) * (boost?.[slot] || 1) : 0);
   }, 0);
   const pet = HERO_ITEM_MAP[hero.pet];
   const petPower = pet?.slot === 'pet' ? heroItemPower(pet, heroEnhancementFor(hero, hero.pet)) : 0;
-  return characterPower + gearPower + petPower;
+  // 펫이 자란 만큼 더한다(heroPet.js). 대결·레이드에도 같이 들어간다.
+  return Math.floor(characterPower + gearPower + petPower + petGrowthPower(hero));
 }
 
 /** 장비 패시브까지 반영한 실제 전투용 전투력입니다. 기본 전투력·자산 계산은 그대로 둡니다. */
-export function heroBattlePower(raw) {
+export function heroBattlePower(raw, boost = null) {
   const hero = normalizeHero(raw);
-  const base = heroPower(hero);
+  const base = heroPower(hero, boost);
   const bonus = Math.max(0, heroSpecialValue(hero, 'battlePower'));
   return Math.floor(base * (1 + bonus / 100));
 }
@@ -676,6 +728,7 @@ const MONSTER_DESIGNS = Array.from({ length: 100 }, (_, index) => {
   const boss = level % 10 === 0;
   return {
     level,
+    kindIndex: index % MONSTER_ARCHETYPES.length,
     name: `${MONSTER_VARIANTS[variantIndex]} ${species.name}`,
     emoji: species.emoji,
     boss,
@@ -700,10 +753,19 @@ export function monsterForLevel(level) {
   return MONSTER_DESIGNS[safeLevel - 1];
 }
 
-function hashSeed(value) {
+export function hashSeed(value) {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i += 1) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
   return hash >>> 0;
+}
+
+/** 같은 글자면 늘 같은 순서의 0~1 난수를 준다. 반 전체가 같은 결과를 보게 할 때 쓴다. */
+export function seededRandom(seed) {
+  let state = hashSeed(String(seed));
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
 }
 
 function weightedSample(items, random, count) {
@@ -725,11 +787,7 @@ function weightedSample(items, random, count) {
 
 // 같은 학급의 학생은 같은 날짜·새로고침 번호에서 같은 3개를 보며, 새로고침 횟수는 학생별로 제한해요.
 export function heroShopFor(classId, date = heroDateKey(), refreshes = 0) {
-  let state = hashSeed(`${classId}:${date}:${refreshes}`);
-  const random = () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
+  const random = seededRandom(`${classId}:${date}:${refreshes}`);
   return Object.fromEntries([...HERO_SLOTS, HERO_PET_SLOT].map(([slot]) => [
     slot,
     weightedSample(slot === 'pet' ? HERO_PETS : HERO_GEAR_BY_SLOT[slot], random, 3).map((item) => item.id),

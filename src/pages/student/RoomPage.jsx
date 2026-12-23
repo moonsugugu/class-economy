@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
-import { doc, getDoc, updateDoc, runTransaction, increment, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore';
+import { Link, useOutletContext } from 'react-router-dom';
+import { doc, getDoc, onSnapshot, updateDoc, runTransaction, increment, arrayUnion, arrayRemove, deleteField } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import {
   SPECIES_GROUP, CHAR_ITEMS, FRIEND_ITEMS, isCompanion,
-  ITEMS, ITEM_MAP, SLOT_LABEL, SETS,
+  ITEMS, ITEM_MAP, SLOT_LABEL, SETS, isHiddenItem,
   normalizeRoom, canPlaceAt, isStackableRoomItem, ROOM_COLS, ROOM_ROWS,
 } from '../../lib/items';
+import { heroDateKey, heroPetLook } from '../../lib/hero';
+import {
+  GARDEN_SPACES, PLOT_ITEM, POTION_MAX, SEEDS, canWaterOwn, cropKey, cropReady, cropsWithout,
+  gardenPlots, growingCrops, harvestCrop, harvestSellOn, heroPotions, plantCrop, sceneCrops, waterOwn,
+} from '../../lib/garden';
+import { spaceGrade, spaceNextGrade, spaceScore, totalSpaceScore } from '../../lib/spacePlus';
 import RoomScene from '../../three/RoomScene.jsx';
 import { ThumbProvider, ItemThumb } from '../../three/Thumbs.jsx';
 import { itemPrice, pricePolicyLabel, refundBase } from '../../lib/pricing';
@@ -17,6 +23,10 @@ import {
 } from '../../lib/spaces';
 import { spaceBackdropFor } from '../../lib/spaceBackdrops';
 import Icon from '../../components/Icon.jsx';
+import LimitedMerchant, {
+  addItemTax, limitedGotLabel, purchaseCost, purchaseCostText,
+} from '../../components/LimitedMerchant.jsx';
+import { bumpQuest } from '../../lib/quests';
 import { studentData, cashOf, roundCash } from '../../lib/studentState';
 import { useFlash } from '../../lib/useFlash';
 
@@ -48,6 +58,24 @@ const SPACE_DESC = {
   cafe: '테이블과 조명으로 아늑한 카페를 열어요.',
 };
 
+/** 보관함에 keep 개만 남길 때 치워야 할 배치 [공간, 칸] 목록. 텃밭은 작물이 없는 것부터 치운다. */
+function excessPlacements(student, itemId, keep) {
+  const planted = growingCrops(student).map((crop) => crop.key);
+  const placed = SPACE_KEYS.flatMap((sp) => {
+    const map = normalizeRoom(student[sp]);
+    return Object.keys(map).filter((key) => map[key].id === itemId).map((key) => [sp, key]);
+  });
+  const isPlanted = ([sp, key]) => planted.includes(cropKey(sp, key));
+  return [...placed.filter((entry) => !isPlanted(entry)), ...placed.filter(isPlanted)]
+    .slice(0, Math.max(0, placed.length - keep));
+}
+
+/** 그 배치들을 치우면 사라지는 작물. */
+const cropsOn = (student, placements) => growingCrops(student)
+  .filter((crop) => placements.some(([sp, key]) => crop.key === cropKey(sp, key)));
+
+const CROP_CHANGED = '그사이 텃밭이 바뀌었어요. 확인하고 다시 눌러 주세요.';
+
 export default function RoomPage() {
   const ctx = useOutletContext();
   return (
@@ -69,6 +97,9 @@ function RoomInner({ klass, student }) {
   const [purchaseBusy, setPurchaseBusy] = useState(null);
   const [placementBusy, setPlacementBusy] = useState(false);
   const [refundBusy, setRefundBusy] = useState(null);
+  const [seedFor, setSeedFor] = useState(null); // 씨앗을 고르고 있는 텃밭
+  const [myEntry, setMyEntry] = useState(null); // 꾸미기 대회에 낸 내 출품작
+  const [helper, setHelper] = useState(null);   // 오늘 내 정원에 물을 준 친구 {id, name}
   const purchaseBusyRef = useRef(false);
   const placementBusyRef = useRef(false);
   const refundBusyRef = useRef(false);
@@ -110,6 +141,39 @@ function RoomInner({ klass, student }) {
     .slice(0, MAX_WALKING);
 
   const flash = (type, text) => showMsg({ type, text });
+
+  // 공간 점수와 등급
+  const totalScore = totalSpaceScore(student);
+  const nextGrade = spaceNextGrade(totalScore);
+
+  // 꾸미기 대회
+  const contest = klass.decoContest;
+  const contestOpen = contest?.status === 'open';
+  const entered = contestOpen && myEntry?.weekKey === contest.weekKey ? myEntry : null;
+  useEffect(() => {
+    if (!contestOpen) return undefined;
+    return onSnapshot(doc(db, 'classes', klass.id, 'decoEntries', student.id), (snap) => {
+      setMyEntry(snap.exists() ? snap.data() : null);
+    });
+  }, [klass.id, student.id, contestOpen]);
+
+  // 정원 가꾸기
+  const today = heroDateKey();
+  const inGarden = GARDEN_SPACES.includes(space);
+  const crops = growingCrops(student);
+  const plotSelected = Boolean(selected) && activeMap[selected]?.id === PLOT_ITEM;
+  const plotKey = plotSelected ? cropKey(space, selected) : null;
+  const plotCrop = plotSelected ? crops.find((crop) => crop.key === plotKey) : null;
+  const water = student.gardenWater?.date === today ? student.gardenWater : null;
+  const helperId = water?.helper || '';
+  useEffect(() => {
+    if (!helperId) return undefined;
+    let alive = true;
+    getDoc(doc(db, 'classes', klass.id, 'students', helperId))
+      .then((snap) => { if (alive) setHelper({ id: helperId, name: snap.data()?.name || '' }); })
+      .catch(() => {}); // 이름을 못 읽으면 "친구가"로 보여 준다
+    return () => { alive = false; };
+  }, [klass.id, helperId]);
 
   const selectSpace = (entry) => {
     if (spaceBusy) return;
@@ -168,19 +232,14 @@ function RoomInner({ klass, student }) {
     if (purchaseBusyRef.current) return;
     const stackable = isStackableRoomItem(item.slot);
     if (inventory.includes(item.id) && !stackable) return;
-    const price = costOf(item);
-    const previewTax = taxForPart(price, klass, 'item').tax;
-    const previewTotal = price + previewTax;
-    if (!confirm(`'${item.name}'을(를) 살까요?\n상품가 ${fmt(price)} + 세금 ${fmt(previewTax)} = 총 ${fmt(previewTotal)}${klass.currency}`)) return;
+    if (!confirm(`'${item.name}'을(를) 살까요?\n${purchaseCostText(purchaseCost(item, klass), klass.currency)}`)) return;
     purchaseBusyRef.current = true;
     setPurchaseBusy(item.id);
     try {
       await runTransaction(db, async (tx) => {
         const s = studentData(await tx.get(studentRef));
         const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
-        const currentPrice = itemPrice(item.price, settings);
-        const tax = taxForPart(currentPrice, settings, 'item').tax;
-        const total = currentPrice + tax;
+        const { tax, total } = purchaseCost(item, settings);
         const inv = s.inventory || [];
         if (inv.includes(item.id) && !stackable) throw new Error('이미 가지고 있어요!');
         if (cashOf(s) < total) throw new Error('현금이 부족해요!');
@@ -195,13 +254,7 @@ function RoomInner({ klass, student }) {
           upd.walking = arrayUnion(item.id);
         }
         tx.update(studentRef, upd);
-        if (tax > 0) {
-          tx.set(ledgerRef, {
-            pending: increment(tax),
-            item: increment(tax),
-            updatedAt: Date.now(),
-          }, { merge: true });
-        }
+        addItemTax(tx, klass.id, tax);
       });
       flash('ok', `'${item.name}' 구매 완료!`);
     } catch (e) {
@@ -265,6 +318,7 @@ function RoomInner({ klass, student }) {
     if (!item) return;
     placementBusyRef.current = true;
     setPlacementBusy(true);
+    const today = heroDateKey();
     try {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(studentRef);
@@ -280,7 +334,11 @@ function RoomInner({ klass, student }) {
         if (!canPlaceAt(currentMap, key, item, 0, null, grid.cols, grid.rows)) {
           throw new Error('거기엔 놓을 수 없어요! (공간이 부족해요)');
         }
-        tx.update(studentRef, { [`${space}.${key}`]: { id: placing, rot: 0 } });
+        const upd = { [`${space}.${key}`]: { id: placing, rot: 0 }, daily: bumpQuest(current, 'place', today) };
+        // 예전에 치운 텃밭의 작물 기록이 이 칸에 남아 있으면 새 텃밭에 되살아나지 않게 지워요.
+        const cleared = cropsWithout(current, space, key);
+        if (cleared) upd.crops = cleared;
+        tx.update(studentRef, upd);
       });
       setPlacing(null);
     } catch (e) {
@@ -317,14 +375,20 @@ function RoomInner({ klass, student }) {
   const pickupSelected = async () => {
     const picked = activeMap[selected];
     if (placementBusyRef.current || !picked) return;
+    if (plotCrop && !confirm(`텃밭을 회수하면 심어 둔 작물(${plotCrop.info.name})이 사라져요.\n회수할까요?`)) return;
     placementBusyRef.current = true;
     setPlacementBusy(true);
     try {
       await runTransaction(db, async (tx) => {
-        const currentMap = normalizeRoom((await tx.get(studentRef)).data()?.[space]);
+        const current = (await tx.get(studentRef)).data() || {};
+        const currentMap = normalizeRoom(current[space]);
         // 다른 기기에서 이미 회수했거나 다른 물건을 놓은 자리는 건드리지 않아요.
         if (currentMap[selected]?.id !== picked.id) throw new Error('이미 회수한 물건이에요.');
-        tx.update(studentRef, { [`${space}.${selected}`]: deleteField() });
+        if (!plotCrop && cropsOn(current, [[space, selected]]).length) throw new Error(CROP_CHANGED);
+        const upd = { [`${space}.${selected}`]: deleteField() };
+        const cleared = cropsWithout(current, space, selected);
+        if (cleared) upd.crops = cleared;
+        tx.update(studentRef, upd);
       });
       setSelected(null);
     } catch (e) {
@@ -333,6 +397,92 @@ function RoomInner({ klass, student }) {
       placementBusyRef.current = false;
       setPlacementBusy(false);
     }
+  };
+
+  /* ----- 정원 가꾸기·대회 출품 ----- */
+  // 두 번 눌러도 한 번만 처리하고, 거래 안에서 방금 읽은 문서로 규칙을 다시 확인해요.
+  const runOnce = async (work, done) => {
+    if (placementBusyRef.current) return;
+    placementBusyRef.current = true;
+    setPlacementBusy(true);
+    try {
+      flash('ok', done(await runTransaction(db, work)));
+    } catch (e) {
+      flash('err', e.message);
+    } finally {
+      placementBusyRef.current = false;
+      setPlacementBusy(false);
+    }
+  };
+  const ruled = (result) => {
+    if (typeof result === 'string') throw new Error(result);
+    return result;
+  };
+
+  const plantSeed = (seed) => {
+    if (placementBusyRef.current) return;
+    if (!confirm(`${seed.name} 씨앗을 심을까요?\n씨앗 값 ${fmt(seed.cost)}${klass.currency}`)) return;
+    runOnce(async (tx) => {
+      const s = studentData(await tx.get(studentRef));
+      const planted = ruled(plantCrop(s, plotKey, seed.id));
+      if (cashOf(s) < seed.cost) throw new Error('현금이 부족해요!');
+      tx.update(studentRef, { crops: planted.crops, cash: roundCash(cashOf(s) - seed.cost) });
+    }, () => {
+      setSeedFor(null);
+      return `${seed.name} 씨앗을 심었어요! 날마다 물을 주면 자라요.`;
+    });
+  };
+
+  const waterGarden = () => runOnce(async (tx) => {
+    const s = studentData(await tx.get(studentRef));
+    tx.update(studentRef, ruled(waterOwn(s, heroDateKey())));
+  }, () => '정원에 물을 줬어요! 작물이 하루만큼 자랐어요.');
+
+  const harvest = (mode) => {
+    if (placementBusyRef.current || !plotCrop) return;
+    const { info } = plotCrop;
+    const room = POTION_MAX - heroPotions(student.rpg);
+    if (mode === 'potion' && room > 0 && room < info.potions
+      && !confirm(`물약은 ${POTION_MAX}개까지만 가질 수 있어서 ${room}개만 받아요.\n그래도 바꿀까요?`)) return;
+    runOnce(async (tx) => {
+      const s = studentData(await tx.get(studentRef));
+      const settings = { ...klass, ...((await getDoc(classRef)).data() || {}) };
+      const got = ruled(harvestCrop({ student: s, key: plotKey, mode, klass: settings }));
+      const upd = { crops: got.crops };
+      if (got.cash) upd.cash = roundCash(cashOf(s) + got.cash);
+      if (got.potions !== null) upd.rpg = { ...(s.rpg || {}), potions: got.potions };
+      if (got.item) upd.inventory = [...(s.inventory || []), got.item];
+      tx.update(studentRef, upd);
+      return got.potions === null ? got : { ...got, gained: got.potions - heroPotions(s.rpg) };
+    }, (got) => {
+      if (got.item) return `'${ITEM_MAP[got.item].name}'을 받았어요! 인벤토리에서 정원에 놓아 보세요.`;
+      return got.gained
+        ? `${info.name}을(를) 물약 ${got.gained}개로 바꿨어요! 용사 전투에서 쓸 수 있어요.`
+        : `${info.name}을(를) 팔아 ${fmt(got.cash)}${klass.currency}를 받았어요!`;
+    });
+  };
+
+  const enterContest = () => {
+    if (placementBusyRef.current) return;
+    if (!spaceScore(activeMap)) return flash('err', '빈 공간은 출품할 수 없어요. 먼저 물건을 놓아 보세요.');
+    if (entered && !confirm(`이미 '${spaceConfig(entered.spaceId).label}' 공간을 출품했어요.\n지금 보는 '${activeSpace.label}' 공간으로 바꿀까요?`)) return;
+    runOnce(async (tx) => {
+      const s = studentData(await tx.get(studentRef));
+      const current = (await tx.get(classRef)).data()?.decoContest;
+      if (current?.status !== 'open') throw new Error('출품 시간이 끝났어요.');
+      const map = normalizeRoom(s[space]);
+      if (!spaceScore(map)) throw new Error('빈 공간은 출품할 수 없어요. 먼저 물건을 놓아 보세요.');
+      tx.set(doc(db, 'classes', klass.id, 'decoEntries', student.id), {
+        sid: student.id,
+        weekKey: current.weekKey,
+        name: s.name || student.name,
+        spaceId: space,
+        map,
+        wallId: s.roomSkin?.wall || null,
+        floorId: s.roomSkin?.floor || null,
+        at: Date.now(),
+      });
+    }, () => `'${activeSpace.label}' 공간을 출품했어요!`);
   };
 
   const saveLook = async (changes) => {
@@ -376,8 +526,12 @@ function RoomInner({ klass, student }) {
 
   const refundItem = async (item) => {
     if (refundBusyRef.current) return;
+    if (isHiddenItem(item.id)) return flash('err', ITEM_MAP[item.id]?.limited ? '한정 물건은 환불할 수 없어요.' : '기록 책에서 받은 물건은 환불할 수 없어요.');
     const previewRefund = Math.floor(refundBase(item.price, klass) * 0.5);
-    if (!confirm(`'${item.name}'을(를) 물가 인상분을 뺀 가격의 50%인 ${fmt(previewRefund)}${klass.currency}에 환불할까요?`)) return;
+    const keepAfter = inventory.filter((id) => id === item.id).length - 1;
+    const losing = cropsOn(student, excessPlacements(student, item.id, keepAfter));
+    const cropNote = losing.length ? `\n심어 둔 작물(${losing.map((crop) => crop.info.name).join(', ')})이 사라져요.` : '';
+    if (!confirm(`'${item.name}'을(를) 물가 인상분을 뺀 가격의 50%인 ${fmt(previewRefund)}${klass.currency}에 환불할까요?${cropNote}`)) return;
     refundBusyRef.current = true;
     setRefundBusy(`${item.id}:${item.inventoryIndex}`);
     try {
@@ -404,21 +558,21 @@ function RoomInner({ klass, student }) {
         // clicks already created ghost placements, remove the excess too so
         // a refund can never leave an item that is no longer owned.
         // 보유 수는 모든 공간이 함께 쓰므로 배치 수도 모든 공간을 합쳐서 세요.
-        const placedKeysIn = (sp) => {
-          const map = normalizeRoom(s[sp]);
-          return Object.keys(map).filter((key) => map[key].id === item.id);
-        };
-        const placedTotal = SPACE_KEYS.reduce((count, sp) => count + placedKeysIn(sp).length, 0);
-        let excess = Math.max(0, placedTotal - inv.filter((id) => id === item.id).length);
+        const removing = excessPlacements(s, item.id, inv.filter((id) => id === item.id).length);
+        // 확인 창에서 알린 것보다 많은 작물이 사라지게 되면 멈추고 다시 묻게 해요.
+        if (cropsOn(s, removing).length > losing.length) throw new Error(CROP_CHANGED);
+        removing.forEach(([sp, key]) => {
+          const cleared = cropsWithout(upd.crops ? { crops: upd.crops } : s, sp, key);
+          if (cleared) upd.crops = cleared;
+        });
         for (const sp of SPACE_KEYS) {
-          const removeKeys = placedKeysIn(sp).slice(0, excess);
+          const removeKeys = removing.filter(([from]) => from === sp).map(([, key]) => key);
           if (removeKeys.length) {
             // 중첩 deleteField에 의존하지 않고 공간 맵 전체를 다시 저장해요.
             // 운영 API가 점 표기법 삭제를 놓쳐도 환불한 물건이 공간에 남지 않습니다.
             const nextMap = { ...(s[sp] && typeof s[sp] === 'object' ? s[sp] : {}) };
             removeKeys.forEach((key) => delete nextMap[key]);
             upd[sp] = nextMap;
-            excess -= removeKeys.length;
           }
         }
         if (isCompanion(item.slot)) {
@@ -500,9 +654,9 @@ function RoomInner({ klass, student }) {
     const item = ITEM_MAP[id];
     return item?.slot === slot ? [{ ...item, inventoryIndex }] : [];
   });
-  const inventoryItems = inventory.flatMap((id, inventoryIndex) => {
+  const refundableItems = inventory.flatMap((id, inventoryIndex) => {
     const item = ITEM_MAP[id];
-    return item ? [{ ...item, inventoryIndex }] : [];
+    return item && !isHiddenItem(id) ? [{ ...item, inventoryIndex }] : [];
   });
   const selectedItem = selected && activeMap[selected] ? ITEM_MAP[activeMap[selected].id] : null;
   const myChars = CHAR_ITEMS.filter((c) => inventory.includes(c.id));
@@ -515,6 +669,10 @@ function RoomInner({ klass, student }) {
         <div className="room-hero-main">
           <h2 className="room-hero-title">{spaceLabel}</h2>
           <p className="room-hero-desc">{SPACE_DESC[activeSpace.baseId]}{activeSpace.wide ? ' 넓은 공간이라 더 많이 놓을 수 있어요.' : ''}</p>
+          <p className="room-hero-grade">
+            {spaceGrade(totalScore).name} · {fmt(totalScore)}점{nextGrade ? ` · ${nextGrade.name}까지 ${fmt(nextGrade.from - totalScore)}점` : ''} · 이 공간 {fmt(spaceScore(activeMap))}점
+            <br />등급 보상은 <Link to="/student/records">기록 책</Link>에서 받아요.
+          </p>
         </div>
         <div className="room-hero-stats">
           <div className="room-hero-stat"><span>배치한 물건</span><b>{Object.keys(activeMap).length}</b></div>
@@ -555,6 +713,43 @@ function RoomInner({ klass, student }) {
         </div>
       )}
 
+      {/* 꾸미기 대회 */}
+      {contestOpen && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-700">
+          <span className="min-w-0 flex-1">
+            이번 주 꾸미기 대회 · 주제: {contest.theme}
+            {entered && <><br />{spaceConfig(entered.spaceId).label} 공간을 출품했어요 · 다시 출품하면 바뀌어요</>}
+          </span>
+          <button type="button" onClick={enterContest} disabled={placementBusy} className="rounded-xl px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white disabled:opacity-40">이 공간 출품하기</button>
+        </div>
+      )}
+      {(contest?.status === 'voting' || contest?.status === 'closed') && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-700">
+          <span className="min-w-0 flex-1">
+            꾸미기 대회 · 주제: {contest.theme} · {contest.status === 'voting' ? '지금 투표하고 있어요' : '대회가 끝났어요'}
+          </span>
+          <Link to="/student/contest" className="rounded-xl px-4 py-2 bg-indigo-500 hover:bg-indigo-600 text-white">
+            {contest.status === 'voting' ? '투표하러 가기' : '결과 보기'}
+          </Link>
+        </div>
+      )}
+
+      {/* 정원 물 주기 */}
+      {inGarden && gardenPlots(student).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          <span className="min-w-0 flex-1">
+            {!crops.length ? '텃밭을 누르면 씨앗을 심을 수 있어요.'
+              : canWaterOwn(student, today) ? '오늘은 아직 물을 주지 않았어요.'
+              : crops.every(cropReady) ? '작물이 다 자랐어요. 텃밭을 눌러 수확해요.'
+              : '오늘은 물을 줬어요. 내일 또 만나요.'}
+            {helperId && <><br />{helper?.id === helperId && helper.name ? `${helper.name} 친구가` : '친구가'} 물을 줬어요.</>}
+          </span>
+          {canWaterOwn(student, today) && (
+            <button type="button" onClick={waterGarden} disabled={placementBusy} className="rounded-xl px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white disabled:opacity-40">물 주기</button>
+          )}
+        </div>
+      )}
+
       {/* 3D 공간 */}
       <div data-tour="s-room" className="room-stage">
         <RoomScene
@@ -569,6 +764,8 @@ function RoomInner({ klass, student }) {
           selectedKey={selected}
           onSelectFurniture={setSelected}
           companions={companions}
+          heroPet={heroPetLook(student.rpg)}
+          crops={sceneCrops(student, space)}
           glRef={glRef}
         />
         {placing && (
@@ -577,9 +774,45 @@ function RoomInner({ klass, student }) {
             <button type="button" onClick={() => setPlacing(null)}>취소</button>
           </div>
         )}
-        {selectedItem && !placing && (
-          <div className="room-stage-toolbar">
-            <span className="room-stage-toolbar-name">{selectedItem.name}</span>
+        {selectedItem && !placing && inGarden && plotSelected && !plotCrop && seedFor === plotKey && (
+          <div className="room-stage-toolbar room-stage-toolbar-plot">
+            <span className="room-stage-toolbar-name">어떤 씨앗을 심을까요?</span>
+            <button type="button" onClick={() => setSeedFor(null)} className="room-stage-btn-close" aria-label="씨앗 고르기 닫기">✕</button>
+            <div className="room-seed-list">
+              {SEEDS.map((seed) => (
+                <button key={seed.id} type="button" onClick={() => plantSeed(seed)} disabled={placementBusy} className="room-seed">
+                  {seed.name} · {fmt(seed.cost)}{klass.currency}
+                  <small>물 {seed.days}일</small>
+                  <small>
+                    {seed.item ? ITEM_MAP[seed.item].name
+                      : `${harvestSellOn(klass) ? `${fmt(seed.sell)}${klass.currency} 또는 ` : ''}물약 ${seed.potions}개`}
+                  </small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {selectedItem && !placing && !(inGarden && plotSelected && !plotCrop && seedFor === plotKey) && (
+          <div className={`room-stage-toolbar${plotSelected ? ' room-stage-toolbar-plot' : ''}`}>
+            <span className="room-stage-toolbar-name">
+              {plotCrop
+                ? `${plotCrop.info.name} · ${cropReady(plotCrop) ? '다 자랐어요' : `${Number(plotCrop.growth) || 0}/${plotCrop.info.days}일`}`
+                : selectedItem.name}
+            </span>
+            {plotSelected && !inGarden && <span className="room-stage-toolbar-note">정원에 놓으면 씨앗을 심을 수 있어요</span>}
+            {plotSelected && inGarden && !plotCrop && (
+              <button type="button" onClick={() => setSeedFor(plotKey)} disabled={placementBusy} className="room-stage-btn room-stage-btn-crop">씨앗 심기</button>
+            )}
+            {plotCrop && cropReady(plotCrop) && (plotCrop.info.item ? (
+              <button type="button" onClick={() => harvest('item')} disabled={placementBusy} className="room-stage-btn room-stage-btn-crop">{ITEM_MAP[plotCrop.info.item].name} 받기</button>
+            ) : (
+              <>
+                {harvestSellOn(klass) && (
+                  <button type="button" onClick={() => harvest('sell')} disabled={placementBusy} className="room-stage-btn room-stage-btn-crop">팔기 {fmt(plotCrop.info.sell)}{klass.currency}</button>
+                )}
+                <button type="button" onClick={() => harvest('potion')} disabled={placementBusy} className="room-stage-btn room-stage-btn-crop">물약 {plotCrop.info.potions}개로 바꾸기</button>
+              </>
+            ))}
             <button type="button" onClick={rotateSelected} disabled={placementBusy} className="room-stage-btn room-stage-btn-rotate">회전</button>
             <button type="button" onClick={pickupSelected} disabled={placementBusy} className="room-stage-btn room-stage-btn-pickup">회수</button>
             <button type="button" onClick={() => setSelected(null)} className="room-stage-btn-close" aria-label="선택 해제">✕</button>
@@ -665,6 +898,7 @@ function RoomInner({ klass, student }) {
                         <span className="room-tile-badge">
                           {placedIn ? `${SPACE_TABS.find((entry) => entry.id === placedIn).visitLabel} · ${placedCount}/${ownedCount}` : `보유 ${ownedCount}개`}
                         </span>
+                        {limitedGotLabel(student, item.id) && <span className="room-tile-badge">{limitedGotLabel(student, item.id)}</span>}
                       </button>
                     );
                   })}
@@ -704,11 +938,11 @@ function RoomInner({ klass, student }) {
           <section className="room-section room-section-refund">
             <div className="room-section-head">
               <h4>아이템 환불</h4>
-              <span>모든 내 공간 아이템은 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요.</span>
+              <span>상점에서 산 내 공간 아이템은 물가 인상분을 뺀 가격의 50%로 환불할 수 있어요.</span>
             </div>
-            {inventoryItems.length ? (
+            {refundableItems.length ? (
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                {inventoryItems.map((item) => (
+                {refundableItems.map((item) => (
                   <div key={`${item.id}-${item.inventoryIndex}`} className="room-refund-card">
                     <ItemThumb id={item.id} size={40} />
                     <div className="min-w-0 flex-1">
@@ -806,6 +1040,7 @@ function RoomInner({ klass, student }) {
       {/* 상점 */}
       {tab === 'shop' && (
         <div className="space-y-3">
+          <LimitedMerchant klass={klass} student={student} />
           <div className="room-cat-chips">
             {CATS.map(([id, label]) => (
               <button

@@ -3,11 +3,11 @@ import { OrbitControls } from '@react-three/drei';
 import { Color, Float32BufferAttribute, PlaneGeometry } from 'three';
 import SafeCanvas from './SafeCanvas.jsx';
 import { B, Sp, Cy, Co } from './prims.jsx';
-import { FurnitureModel, PET_MODELS, FLYING_PETS } from './models.jsx';
+import { FurnitureModel, HeroPetModel, TreasureBox, PET_MODELS, FLYING_PETS } from './models.jsx';
 import { Walker, Wanderer, Character } from './Character3D.jsx';
 import {
   ITEM_MAP, ROOM_COLS as COLS, ROOM_ROWS as ROWS,
-  footprintOf, canPlaceAt, DEFAULT_WALL, DEFAULT_FLOOR, GARDEN_FLOOR,
+  footprintOf, canPlaceAt, occupancyOf, DEFAULT_WALL, DEFAULT_FLOOR, GARDEN_FLOOR,
   CLASS_FLOOR, CAFE_FLOOR, LIGHT_SPEC,
 } from '../lib/items';
 import { isWideSpace, spaceConfig } from '../lib/spaces';
@@ -261,11 +261,14 @@ function CafeShell({ cols = COLS, rows = ROWS, floorColors = CAFE_FLOOR, wide = 
 /**
  * 3D 마이룸/정원/교실 씬 — mode: 'room' | 'garden' | 'classroom'
  * roomMap: {"r-c": {id, rot}}, placing: 배치 중인 아이템 id 또는 null
+ * heroPet: 데리고 있는 용사 펫(heroPetLook 결과) 또는 null — companions 와 따로 센다
+ * crops: 이 공간의 텃밭 작물 {"r-c": {seed, stage, color}} (garden.js 의 sceneCrops 결과)
+ * treasure: 보물 상자 {cell: "r-c"} 또는 null, onTreasure: 상자를 눌렀을 때
  */
 export default function RoomScene({
   avatar, roomMap, wallId, floorId, mode = 'room',
   placing, onPlace, selectedKey, onSelectFurniture,
-  companions = [], glRef, height = '58vh',
+  companions = [], heroPet = null, crops, treasure = null, onTreasure, glRef, height = '58vh',
 }) {
   const targetRef = useRef([0.5, 1]);
   const [hover, setHover] = useState(null); // 배치 미리보기 셀
@@ -427,13 +430,14 @@ export default function RoomScene({
               position={[cx(c) + w / 2, 0, cz(r) + d / 2]}
               onClick={(e) => {
                 // 배치 중에는 가구를 고르지 않으니 클릭을 바닥까지 흘려보낸다(가구 뒤에 가려진 칸에도 놓을 수 있게).
-                if (e.delta > 4 || placingItem) return;
+                // 가구를 고를 일이 없는 화면(놀러가기)에서도 흘려보낸다. 가구 뒤에 숨은 보물 상자가 눌려야 한다.
+                if (e.delta > 4 || placingItem || !onSelectFurniture) return;
                 e.stopPropagation();
                 onSelectFurniture?.(key);
               }}
             >
               <group rotation-y={-rot * (Math.PI / 2)}>
-                <FurnitureModel model={item.model} colors={item.colors} />
+                <FurnitureModel model={item.model} colors={item.colors} crop={item.model === 'vegpatch' ? crops?.[key] : undefined} />
               </group>
               {selectedKey === key && (
                 <mesh rotation-x={-Math.PI / 2} position={[0, 0.025, 0]}>
@@ -444,6 +448,23 @@ export default function RoomScene({
             </group>
           );
         })}
+
+        {/* 보물 상자 — 방이 꽉 차서 가구가 있는 칸이면 가구에 파묻히지 않게 위로 올려요 */}
+        {treasure?.cell && (() => {
+          const [r, c] = treasure.cell.split('-').map(Number);
+          return (
+            <group
+              position={[cx(c) + 0.5, occupancyOf(roomMap)[treasure.cell] ? 1.6 : 0, cz(r) + 0.5]}
+              onClick={(e) => {
+                if (e.delta > 4) return;
+                e.stopPropagation();
+                onTreasure?.();
+              }}
+            >
+              <TreasureBox />
+            </group>
+          );
+        })()}
 
         {/* 내 캐릭터 */}
         <Walker avatar={avatar} targetRef={targetRef} />
@@ -466,6 +487,13 @@ export default function RoomScene({
             </Wanderer>
           );
         })}
+
+        {/* 데리고 있는 용사 펫 — 자란 만큼 커요 */}
+        {heroPet && (
+          <Wanderer bounds={bounds} seed={companions.length} speed={1.2} scale={heroPet.scale}>
+            <HeroPetModel main={heroPet.main} accent={heroPet.accent} glow={heroPet.stage >= 2 ? heroPet.glow : undefined} />
+          </Wanderer>
+        )}
 
         <OrbitControls
           enablePan={false}

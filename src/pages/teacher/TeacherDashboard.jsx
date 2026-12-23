@@ -21,6 +21,7 @@ import { TAX_PARTS, TAX_LEDGER_ID, taxRates } from '../../lib/taxes';
 import { isActiveStudent } from '../../lib/studentState';
 import { ITEM_MAP } from '../../lib/items';
 import { HERO_ITEM_MAP, normalizeHero, heroItemValue } from '../../lib/hero';
+import { keepBossKills } from '../../lib/records';
 import { PRICE_MODE_PERCENT, PRICE_MODE_UNIT, pricePolicyLabel } from '../../lib/pricing';
 import { loanDueAmount } from '../../lib/loans.js';
 import {
@@ -40,6 +41,7 @@ import EconomyEventsPanel from './EconomyEventsPanel.jsx';
 import RecoveryTab from './RecoveryTab.jsx';
 import MissionsTab from './MissionsTab.jsx';
 import LotteryTab from './LotteryTab.jsx';
+import HeroSpaceTab from './HeroSpaceTab.jsx';
 import FeatureGuideModal from '../../components/FeatureGuideModal.jsx';
 import Icon from '../../components/Icon.jsx';
 import ThemeSwitch from '../../components/ThemeSwitch.jsx';
@@ -216,6 +218,7 @@ export default function TeacherDashboard() {
     ['seats', 'chair', '자리'],
     ['reports', 'message', '건의함'],
     ['recovery', 'lifebuoy', '파산·회생'],
+    ['herospace', 'sword', '용사·공간'],
     ['settings', 'settings', '설정'],
   ];
   const headBtn = 'inline-flex items-center gap-2 rounded-lg border border-white/25 px-3 py-2 text-sm hover:bg-white/10 transition-colors';
@@ -315,6 +318,7 @@ export default function TeacherDashboard() {
           {tab === 'seats' && <SeatsTab key={klass.id} klass={klass} />}
           {tab === 'reports' && <ReportsTab key={klass.id} klass={klass} teacherEmail={teacher.email} />}
           {tab === 'recovery' && <RecoveryTab key={klass.id} klass={klass} />}
+          {tab === 'herospace' && <HeroSpaceTab key={klass.id} klass={klass} />}
           {tab === 'settings' && (
             <div key={klass.id} className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)]">
               <div className="space-y-4">
@@ -552,13 +556,18 @@ function StudentsTab({ klass }) {
         if (!snap.exists()) throw new Error('학생 계정을 찾지 못했어요.');
         const hero = normalizeHero(snap.data()?.rpg);
         tx.update(studentRef, {
+          // 기록 책의 보스 수는 깬 단계로도 세므로, 단계를 지우기 전에 적어 둔다.
+          records: keepBossKills(snap.data()),
           rpg: {
             ...hero,
             clearedLevel: 0,
             bossProgress: {},
             battleDate: '',
             battleCount: 0,
+            ticketUse: null,
+            freeRetry: null,
             lastBattle: null,
+            path: null, // 지나온 길·쉼터 기록. 남기면 다시 오르는 단계에서 "이미 쉬었어요"가 나온다.
           },
         });
       });

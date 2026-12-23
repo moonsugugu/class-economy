@@ -1,4 +1,4 @@
-import { HERO_GRADE_VISUALS, HERO_ITEM_MAP, HERO_RARITIES, normalizeHero } from '../lib/hero';
+import { HERO_GRADE_VISUALS, HERO_ITEM_MAP, HERO_RARITIES, heroPetLook, normalizeHero } from '../lib/hero';
 import arenaBackground from '../assets/hero-card-arena.webp';
 import { HeroPetVisual } from './HeroItemVisual.jsx';
 import HeroLoadoutLayers from './HeroLoadoutLayers.jsx';
@@ -64,6 +64,8 @@ export default function HeroCardVisual({ hero: rawHero, size = 180, animated = f
   // 기본 캐릭터를 깔고, 현재 장착된 슬롯의 등급 레이어만 합성합니다.
   // 보유 중인 최고 등급이나 전체 혼합 일러스트를 사용하지 않습니다.
   const characterArt = character?.visual?.baseArt || character?.visual?.art;
+  // 기록 책에서 받은 테두리만 두른다.
+  const frame = Array.isArray(hero.frames) && hero.frames.includes(hero.frame) ? hero.frame : '';
   const rarity = character?.rarity ? HERO_RARITIES[character.rarity] : null;
   const style = {
     width: size,
@@ -108,6 +110,7 @@ export default function HeroCardVisual({ hero: rawHero, size = 180, animated = f
         `hero-card-action-${action}`,
         rarity?.label ? `hero-card-rarity-${character.rarity}` : '',
         `hero-card-grade-${gradeKey}`,
+        frame ? `hero-card-frame-${frame}` : '',
         className,
       ].filter(Boolean).join(' ')}
       style={style}
@@ -160,6 +163,7 @@ export default function HeroCardVisual({ hero: rawHero, size = 180, animated = f
       {pet && (
         <HeroPetVisual
           item={pet}
+          stage={heroPetLook(hero)?.stage}
           size={pet.visual?.art ? 78 : 58}
           className={pet.visual?.art ? 'hero-card-pet hero-card-pet-image' : 'hero-card-pet'}
         />

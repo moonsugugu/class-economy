@@ -16,6 +16,8 @@ import {
   BANKRUPTCY_GRANT, DEFAULT_LOAN_LIMIT, depositInterest, settleDeposit, depositClockAfterAdding, loanDueAmount, loanInterestRate, loanIsDue,
   loanLimitFor, loanRateFor, LOAN_TERM_MS, unpaidPrincipal,
 } from '../../lib/loans.js';
+import { heroDateKey } from '../../lib/hero';
+import { bumpQuest } from '../../lib/quests';
 
 const numberOf = (value) => {
   const number = Number(value);
@@ -169,6 +171,7 @@ export default function BankPage() {
   const move = (dir) => locked(dir > 0 ? 'deposit' : 'withdraw', async () => {
     const amt = parseAmount(amount);
     if (!amt) return flash('err', '금액은 1 이상의 자연수로 입력해 주세요.');
+    const today = heroDateKey();
     const settled = await runTransaction(db, async (tx) => {
       const s = await readStudent(tx);
       const now = Date.now();
@@ -177,7 +180,10 @@ export default function BankPage() {
       const { interest, deposit, startedAt } = settleDeposit(numberOf(s.deposit), millisOf(s.depositLastAt), depositRate, now);
       if (dir > 0) {
         if (cash < amt) throw new Error('현금이 부족해요.');
-        tx.update(studentRef, { cash: cash - amt, deposit: deposit + amt, depositLastAt: depositClockAfterAdding(deposit, startedAt, amt, now) });
+        tx.update(studentRef, {
+          cash: cash - amt, deposit: deposit + amt, depositLastAt: depositClockAfterAdding(deposit, startedAt, amt, now),
+          daily: bumpQuest(s, 'deposit', today),
+        });
       } else {
         if (deposit < amt) throw new Error('예금이 부족해요.');
         if (withdrawalFee > amt) throw new Error(`출금 수수료 ${fmt(withdrawalFee)}보다 적은 금액은 출금할 수 없어요.`);
