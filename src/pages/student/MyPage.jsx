@@ -303,6 +303,8 @@ export default function MyPage() {
         <span className="text-gray-600">이상한 점이나 좋은 생각이 있나요?</span>{' '}
         <span className="text-rose-500 underline">버그 신고 · 건의함 →</span>
       </Link>
+
+      <a href="/#privacy" className="block text-center text-xs text-gray-500 underline decoration-gray-300 underline-offset-4">개인정보 처리방침</a>
     </div>
   );
 }

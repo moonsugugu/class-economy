@@ -9,6 +9,7 @@ import { useApp } from '../context/AppContext';
 import { isActiveStudent } from '../lib/studentState';
 import Icon from '../components/Icon.jsx';
 import ThemeSwitch from '../components/ThemeSwitch.jsx';
+import PrivacyPolicy from '../components/PrivacyPolicy.jsx';
 import { DEMO_BASE } from '../lib/demo.js';
 
 export default function Landing() {
@@ -223,6 +224,8 @@ export default function Landing() {
           {error}
         </div>
       )}
+
+      <PrivacyPolicy className="mt-8" />
     </div>
   );
 }

@@ -331,6 +331,10 @@ export default function TeacherDashboard() {
         </>
       )}
 
+      <p className="mt-10 text-center text-xs text-gray-500">
+        <a href="/#privacy" className="underline decoration-gray-300 underline-offset-4 hover:text-gray-800">학교용 SW 보안 및 개인정보보호 준수 안내 · 개인정보 처리방침</a>
+      </p>
+
       {showInvite && klass && (
         <InviteQR klass={klass} onClose={() => setShowInvite(false)} />
       )}
