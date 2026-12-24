@@ -3,6 +3,7 @@
 //   node dev/mock-backend.mjs            지연 없이
 //   node dev/mock-backend.mjs --delay 400   운영처럼 응답을 0.4초 늦게
 //   node dev/mock-backend.mjs --memory      파일에 저장하지 않음(자동 시험용)
+//   node dev/mock-backend.mjs --old         조회 조건(match·sort·limit)을 모르는 옛 서버처럼
 // 저장 계산(합치기·버전 확인)은 src/demo/docstore.js 에 있다 — 첫 화면 「미리보기」도 같은 것을 쓴다.
 // 여기서 더하는 것: 같은 requestId 는 한 번만 처리 · 바뀐 문서를 WebSocket 으로 알림
 import { createServer } from 'node:http';
@@ -16,6 +17,7 @@ const PORT = Number(arg('--port', 3100));
 const DELAY = Number(arg('--delay', 0));
 const FILE = fileURLToPath(new URL('./.mock-data.json', import.meta.url));
 const MEMORY = process.argv.includes('--memory');
+const OLD = process.argv.includes('--old');
 
 let docs = new Map(); // 경로 → { data, version }
 if (!MEMORY) try { docs = new Map(Object.entries(JSON.parse(readFileSync(FILE, 'utf8')))); } catch { /* 처음 실행 */ }
@@ -24,9 +26,23 @@ const save = () => { if (MEMORY) return; clearTimeout(saveTimer); saveTimer = se
 
 const sockets = new Set(); // { socket, scope }
 const done = new Map();    // requestId → 응답(같은 요청은 한 번만 처리)
-const stats = { get: 0, query: 0, commit: 0 };
+const stats = { get: 0, query: 0, commit: 0, sent: 0 }; // sent: 조회로 내보낸 문서 수
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const store = createStore(docs);
+// 시험용: query·socket 은 다음 조회 응답·다음 연결을 한 번만, notify 는 다시 부를 때까지 모든 알림을 늦춘다. nolimit 은 match 만 아는 서버처럼
+const slow = { query: 0, socket: 0, notify: 0, nolimit: 0 };
+
+/** 조회 조건: match={"칸":값} 이 모두 같은 문서만 · sort=칸(-칸은 큰 것부터) · limit=개수 */
+function pick(list, params) {
+  if (OLD) return list;
+  const match = Object.entries(JSON.parse(params.get('match') || '{}')), sort = params.get('sort'), max = Number(params.get('limit'));
+  let out = list.filter((r) => match.every(([k, v]) => r.data[k] === v));
+  if (slow.nolimit) return out;
+  // 칸이 빈 문서는 작은 것부터일 때 맨 뒤, 큰 것부터일 때 맨 앞(PostgreSQL 기본값, 어댑터와 같다)
+  const order = (a, b) => (a === b ? 0 : a == null ? 1 : b == null ? -1 : a < b ? -1 : 1);
+  if (sort) { const key = sort.replace(/^-/, ''), way = sort[0] === '-' ? -1 : 1; out = [...out].sort((a, b) => order(a.data[key], b.data[key]) * way); }
+  return max ? out.slice(0, max) : out;
+}
 
 function frame(text) {
   const payload = Buffer.from(text);
@@ -37,10 +53,9 @@ function frame(text) {
 }
 const broadcast = (result) => {
   const data = frame(JSON.stringify(result));
-  for (const s of sockets) if (result.path === s.scope || result.path.startsWith(`${s.scope}/`)) setTimeout(() => s.socket.write(data), DELAY / 2);
+  for (const s of sockets) if (result.path === s.scope || result.path.startsWith(`${s.scope}/`)) setTimeout(() => s.socket.write(data), DELAY / 2 + slow.notify);
 };
 
-const slow = { query: 0, socket: 0 }; // 시험용: 다음 조회 응답·다음 연결을 한 번만 늦춘다
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const send = async (status, body) => {
@@ -51,12 +66,13 @@ const server = createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(204);
   if (url.pathname === '/health') return send(200, { ok: true, mock: true, stats, sockets: [...sockets].map((s) => s.scope), docs: docs.size });
   if (url.pathname === '/__test/drop-sockets') { for (const s of sockets) s.socket.destroy(); return send(200, { ok: true }); }
-  if (url.pathname === '/__test/slow') { slow.query = Number(url.searchParams.get('query')) || 0; slow.socket = Number(url.searchParams.get('socket')) || 0; return send(200, { ok: true }); }
+  if (url.pathname === '/__test/slow') { for (const k of Object.keys(slow)) slow[k] = Number(url.searchParams.get(k)) || 0; return send(200, { ok: true }); }
   if (url.pathname === '/__test/reset') { docs.clear(); done.clear(); save(); return send(200, { ok: true }); }
   if (url.pathname === '/v1/documents/doc') { stats.get++; const r = store.record(url.searchParams.get('path')); return r ? send(200, r) : send(404, { error: 'not_found' }); }
   if (url.pathname === '/v1/documents/query') {
     stats.query++;
-    const found = store.list(url.searchParams.get('collection')); // 읽은 시점의 내용
+    const found = pick(store.list(url.searchParams.get('collection')), url.searchParams); // 읽은 시점의 내용
+    stats.sent += found.length;
     const wait = slow.query; slow.query = 0;
     await sleep(wait);
     return send(200, found);

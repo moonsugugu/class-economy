@@ -107,12 +107,28 @@ async function request(path, options) {
 }
 const fetchDoc = (path) => request(`/v1/documents/doc?path=${encodeURIComponent(path)}`)
   .catch((e) => { if (e.status === 404) return null; throw e; });
-const fetchCollection = (path) => request(`/v1/documents/query?collection=${encodeURIComponent(path)}`);
+const fetchCollection = (path, constraints) => request(`/v1/documents/query?collection=${encodeURIComponent(path)}${narrow(constraints)}`);
+
+/** 서버가 대신 골라 줄 조건을 주소에 붙인다: match(같은 값) · sort(-는 큰 것부터) · limit(개수).
+ *  이 조건을 모르는 서버는 무시하고 전부 보낸다. 어느 쪽이든 querySnapshot 이 한 번 더 거르므로 화면 결과는 같다.
+ *  주소는 접속 기록에 남을 수 있어 학생 이름 같은 값은 붙이지 않는다. */
+const SENDABLE = new Set(['studentId', 'status', 'code', 'teacherUid']);
+function narrow(constraints = []) {
+  const wheres = constraints.filter((c) => c.kind === 'where');
+  // 못 보내는 조건이 하나라도 섞이면 아무것도 붙이지 않는다(일부만 거르면 무엇을 다 받았는지 알 수 없다)
+  if (wheres.some((c) => c.op !== '==' || !SENDABLE.has(c.field) || typeof c.value !== 'string')) return '';
+  const orders = constraints.filter((c) => c.kind === 'orderBy');
+  const max = constraints.find((c) => c.kind === 'limit');
+  let out = '';
+  if (wheres.length) out += `&match=${encodeURIComponent(JSON.stringify(Object.fromEntries(wheres.map((c) => [c.field, c.value]))))}`;
+  if (max && orders.length === 1) out += `&sort=${orders[0].direction === 'desc' ? '-' : ''}${orders[0].field}&limit=${max.value}`;
+  return out;
+}
 
 /* ------------------------------------------------------------------- 캐시 */
 const cache = new Map();     // 경로 → 문서 기록, 없는 문서로 확인된 것은 null
 const children = new Map();  // 컬렉션 경로 → 캐시에 있는 문서 경로들
-const complete = new Set();  // 전체를 받아 둔 컬렉션(이후로는 알림만으로 최신)
+const complete = new Set();  // 다 받아 둔 컬렉션 경로, 또는 경로+조건(이후로는 알림만으로 최신)
 const stamp = new Map();     // 경로 → 마지막으로 바뀐 순번
 let tick = 0;
 const sockets = new Map();   // 범위 → { ws, open, session, refs, retry, timer, idle }
@@ -130,6 +146,8 @@ const markDirty = (path) => {
   for (const t of targets.values()) if (!t.root && (t.path === path || t.path === parent)) dirty.add(t);
 };
 const liveRecords = (coll) => [...(children.get(coll) || [])].map((p) => cache.get(p)).filter(Boolean);
+/** 이 조건에 맞는 문서를 빠짐없이 갖고 있는가 */
+const hasAll = (path, constraints) => complete.has(path) || complete.has(path + narrow(constraints));
 
 function store(path, record) {
   cache.set(path, record);
@@ -142,8 +160,39 @@ function store(path, record) {
 const storeLoaded = (path, record, since) => {
   const current = cache.get(path);
   const newer = record && current && record.version > current.version; // 밀린 옛 알림보다 조회가 더 새것일 수 있다
-  if (!((stamp.get(path) || 0) > since) || newer) store(path, record);
+  if (!((stamp.get(path) || 0) > since) || newer) { store(path, record); if (!record && current !== null) refill(parentOf(path)); }
 };
+
+/** 목록 응답을 캐시에 넣는다. 연결이 살아 있을 때만 부른다. */
+function storeList(path, constraints, records, since) {
+  records.forEach((r) => storeLoaded(r.path, r, since));
+  const extra = narrow(constraints);
+  const wheres = constraints.filter((c) => c.kind === 'where'), cut = extra.includes('&limit=');
+  // 조건에 안 맞는 문서가 섞여 왔거나 개수가 넘치면 서버가 조건을 모르고 전부 보낸 것이다. 헷갈리면 '일부'로 본다
+  const partial = extra !== '' && (wheres.length ? querySnapshot(records, wheres).size === records.length : records.length <= constraints.find((c) => c.kind === 'limit').value);
+  const got = new Set(records.map((r) => r.path));
+  const gone = (p) => !got.has(p) && !((stamp.get(p) || 0) > since); // 조회 뒤에 새로 생긴 것은 그대로 둔다
+  if (!partial) {
+    // 서버 목록에 없는데 캐시에 남은 문서는 지워진 것
+    for (const p of [...(children.get(path) || [])]) if (gone(p)) store(p, null);
+  } else if (!cut) {
+    // 조건에 맞던 문서가 빠졌으면 지워졌거나 내용이 바뀐 것이다. 어느 쪽인지 모르니 잊는다(곧 알림이 온다)
+    for (const d of querySnapshot(liveRecords(path), wheres).docs) if (gone(d.ref.path)) { cache.delete(d.ref.path); children.get(path).delete(d.ref.path); }
+  }
+  // 개수를 끊어 받은 응답에 그사이 지워진 문서가 들어 있으면 한 줄 모자라니 다 받은 것으로 치지 않는다(refill 이 다시 받는다)
+  if (!(partial && cut && records.some((r) => cache.get(r.path) === null))) complete.add(partial ? path + extra : path);
+}
+/** 개수를 끊어 받은 목록에서 문서가 지워지면 빈자리를 채우러 그 목록만 다시 받는다.
+ *  ponytail: 내용이 바뀌어 where 조건에서 벗어난 빈자리는 채우지 않는다. 지금 그런 목록은 없다(거래 기록의 studentId 는 안 바뀐다). */
+function refill(coll) {
+  if (complete.has(coll)) return;
+  for (const t of targets.values()) {
+    if (t.path !== coll || !narrow(t.constraints).includes('&limit=')) continue;
+    if (hasAll(t.path, t.constraints)) t.temp = liveRecords(coll); // 아직 다 못 받은 목록은 보이던 것을 그대로 둔다
+    if (t.loading) t.again = true; else load(t);
+  }
+  for (const k of [...complete]) if (k.startsWith(`${coll}&`) && k.includes('&limit=')) complete.delete(k);
+}
 
 /** 서버가 알려 준 변경 한 건(commit 응답·WebSocket)을 반영한다. */
 function applyChange(path, record) {
@@ -161,6 +210,7 @@ function applyChange(path, record) {
     if (record && current && record.version < current.version) return;
     store(path, record);
     markDirty(path);
+    if (!record && current !== null) refill(parent); // 같은 지우기가 응답과 알림으로 두 번 와도 한 번만
   }
   if (!flushTimer) flushTimer = setTimeout(flush, 30);
 }
@@ -172,7 +222,7 @@ function flush() {
 
 function snapshotOf(t) {
   if (t.root) return t.loaded ? querySnapshot([...t.records.values()], t.constraints) : null;
-  const fresh = isOpen(t.scope) && (t.isDoc ? cache.has(t.path) : complete.has(t.path));
+  const fresh = isOpen(t.scope) && (t.isDoc ? cache.has(t.path) : hasAll(t.path, t.constraints));
   if (t.isDoc) {
     if (fresh) return new DocSnapshot(t.ref, cache.get(t.path));
     return t.temp === undefined ? null : new DocSnapshot(t.ref, t.temp);
@@ -203,7 +253,7 @@ async function load(t) {
         const record = await fetchDoc(t.path);
         if (live()) { storeLoaded(t.path, record, since); t.temp = undefined; } else t.temp = record;
       } else {
-        const records = await fetchCollection(t.path);
+        const records = await fetchCollection(t.path, t.constraints);
         if (t.root) {
           const next = new Map(querySnapshot(records, t.constraints.filter((c) => c.kind === 'where')).docs.map((d) => [d.ref.path, d._record]));
           // 조회를 보낸 뒤에 바뀐 학급(방금 만든 학급, 방금 저장한 설정)은 늦게 온 옛 목록으로 덮지 않는다
@@ -216,11 +266,7 @@ async function load(t) {
           t.loaded = true;
           if (targets.get(t.key) === t) holdRootScopes(t); // 구독을 푼 뒤에 온 응답으로 연결을 붙잡지 않는다
         } else if (live()) {
-          records.forEach((r) => storeLoaded(r.path, r, since));
-          const got = new Set(records.map((r) => r.path));
-          // 서버 목록에 없는데 캐시에 남은 문서는 지워진 것(조회 뒤에 새로 생긴 것은 그대로 둔다)
-          for (const p of [...(children.get(t.path) || [])]) if (!got.has(p) && !((stamp.get(p) || 0) > since)) store(p, null);
-          complete.add(t.path);
+          storeList(t.path, t.constraints, records, since);
           t.temp = undefined;
         } else t.temp = records;
       }
@@ -263,7 +309,7 @@ function release(scope) {
 function dropScope(scope) {
   for (const t of targets.values()) { // 끊긴 동안에도 마지막으로 본 내용은 보여 준다
     if (t.root || t.scope !== scope) continue;
-    if (t.isDoc ? cache.has(t.path) : complete.has(t.path)) t.temp = t.isDoc ? cache.get(t.path) : liveRecords(t.path);
+    if (t.isDoc ? cache.has(t.path) : hasAll(t.path, t.constraints)) t.temp = t.isDoc ? cache.get(t.path) : liveRecords(t.path);
   }
   for (const p of [...cache.keys()]) if (inScope(p, scope)) { cache.delete(p); stamp.delete(p); }
   for (const c of [...children.keys()]) if (inScope(c, scope)) children.delete(c);
@@ -342,7 +388,7 @@ export function onSnapshot(target, next, error) {
   t.subs.add(sub);
   // 이미 받아 둔 내용이 있으면 기다리지 않고 바로 보여 준다(화면을 옮길 때 '불러오는 중'이 없어진다).
   if (snapshotOf(t)) Promise.resolve().then(() => { if (t.subs.has(sub)) emit(t); });
-  if (t.root ? !t.loaded : !(isOpen(t.scope) && (isDoc ? cache.has(t.path) : complete.has(t.path)))) load(t);
+  if (t.root ? !t.loaded : !(isOpen(t.scope) && (isDoc ? cache.has(t.path) : hasAll(t.path, constraints)))) load(t);
   return () => {
     if (!t.subs.delete(sub) || t.subs.size) return; // 두 번 풀어도 한 번만 센다
     targets.delete(key);
@@ -366,14 +412,11 @@ async function readDoc(ref, force) {
 }
 async function readDocs(target, force) {
   const scope = scopeOf(target.path);
-  if (!force && isOpen(scope) && complete.has(target.path)) return querySnapshot(liveRecords(target.path), target.constraints);
+  if (!force && isOpen(scope) && hasAll(target.path, target.constraints)) return querySnapshot(liveRecords(target.path), target.constraints);
   const since = tick, session = sessionOf(scope);
-  const records = await fetchCollection(target.path);
+  const records = await fetchCollection(target.path, target.constraints);
   if (!session || sessionOf(scope) !== session) return querySnapshot(records, target.constraints);
-  records.forEach((r) => storeLoaded(r.path, r, since));
-  const got = new Set(records.map((r) => r.path));
-  for (const p of [...(children.get(target.path) || [])]) if (!got.has(p) && !((stamp.get(p) || 0) > since)) store(p, null);
-  complete.add(target.path);
+  storeList(target.path, target.constraints || [], records, since);
   for (const t of targets.values()) if (!t.root && (t.path === target.path || parentOf(t.path) === target.path)) dirty.add(t);
   flush();
   return querySnapshot(liveRecords(target.path), target.constraints);

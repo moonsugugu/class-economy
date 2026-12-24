@@ -1,19 +1,22 @@
 // 어댑터(src/lib/postgres-firestore.js) 동작 확인 — node dev/adapter.test.mjs
+//   --old 를 붙이면 조회 조건을 모르는 옛 서버를 상대로 같은 시험을 한다(앱이 서버보다 먼저 배포돼도 되는지)
 // 시험 전용 가짜 저장 서버를 3199 에 스스로 띄운다(파일 저장 없음).
 // 미리보기가 쓰는 3100 서버와 자료·요청 수가 섞이지 않는다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-const PORT = 3199;
-const mock = spawn(process.execPath, [fileURLToPath(new URL('./mock-backend.mjs', import.meta.url)), '--port', String(PORT), '--memory'], { stdio: 'ignore' });
+const OLD = process.argv.includes('--old');
+const PORT = OLD ? 3198 : 3199;
+const mock = spawn(process.execPath, [fileURLToPath(new URL('./mock-backend.mjs', import.meta.url)), '--port', String(PORT), '--memory', ...(OLD ? ['--old'] : [])], { stdio: 'ignore' });
 process.on('exit', () => mock.kill());
 // 어댑터는 localhost 에서 3100 을 본다. 그 주소만 시험 서버로 돌린다.
 const toMock = (url) => String(url).replace(':3100', `:${PORT}`);
-const realFetch = fetch; globalThis.fetch = (url, options) => realFetch(toMock(url), options);
+const urls = [];
+const realFetch = fetch; globalThis.fetch = (url, options) => { urls.push(decodeURIComponent(String(url))); return realFetch(toMock(url), options); };
 const RealWebSocket = WebSocket; globalThis.WebSocket = class extends RealWebSocket { constructor(url) { super(toMock(url)); } };
 globalThis.location = { hostname: 'localhost' };
 const fs = await import('../src/lib/postgres-firestore.js');
-const { doc, collection, query, where, onSnapshot, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, runTransaction, increment, arrayUnion, writeBatch } = fs;
+const { doc, collection, query, where, orderBy, limit, onSnapshot, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, runTransaction, increment, arrayUnion, writeBatch } = fs;
 const B = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; ; i++) { try { await realFetch(`${B}/health`); break; } catch { if (i > 50) throw new Error('시험 서버가 뜨지 않았어요'); await sleep(100); } }
@@ -185,5 +188,142 @@ assert.equal((await getDocs(collection({}, L, 'items'))).size, 2);
 stopLate();
 ok(`연결 전에 보낸 조회는 다시 받아 빠진 문서를 채움 (${seenLate.join(' → ')})`);
 
-console.log(`\n모두 통과 (${n}개)`);
+// 14. 내 것만 받는다: 반 전체 기록이 60건이어도 내 3건만 온다. 그 뒤 변경은 알림만으로 맞는다
+const M = `classes/M${Date.now()}`;
+await outside(Array.from({ length: 60 }, (_, i) => ({ type: 'set', path: `${M}/accounts/k${i}`, data: { studentId: i < 5 ? 'a' : `s${i}`, status: i < 3 ? 'active' : 'paid', at: i } })));
+const sentBy = async (fn) => { const a = (await stats()).stats.sent; await fn(); return (await stats()).stats.sent - a; };
+const mineQ = query(collection({}, M, 'accounts'), where('studentId', '==', 'a'), where('status', '==', 'active'));
+const seenMine = []; let stopMine;
+const ids = (s) => s.docs.map((d) => d.id).sort().join(',');
+let sent = await sentBy(async () => { stopMine = onSnapshot(mineQ, (s) => seenMine.push(ids(s))); await until(() => seenMine.length, '내 적금'); await sleep(300); });
+assert.equal(seenMine.at(-1), 'k0,k1,k2');
+assert.ok(OLD ? sent >= 60 : sent <= 6, `받은 문서 ${sent}개`); // 연결 전후로 두 번 받는다
+u = await used(async () => {
+  await outside([{ type: 'set', path: `${M}/accounts/new`, data: { studentId: 'a', status: 'active' } }, { type: 'update', path: `${M}/accounts/k0`, data: { status: 'paid' } },
+    { type: 'update', path: `${M}/accounts/k3`, data: { status: 'active' } }, { type: 'delete', path: `${M}/accounts/k1` }, { type: 'update', path: `${M}/accounts/k9`, data: { status: 'active' } }]);
+  await until(() => seenMine.at(-1) === 'k2,k3,new', `조건에 들고 나는 문서: ${seenMine.at(-1)}`);
+  await sleep(60); assert.equal(seenMine.at(-1), 'k2,k3,new');
+});
+assert.deepEqual(u, { get: 0, query: 0, commit: 1 });
+ok(`내 것만 받기: 60건 가운데 ${sent}건 받음(연결 전후 두 번) · 조건에 들고 나는 문서도 알림만으로 맞음`);
+
+// 15. 일부만 받아 둔 목록을 전체로 착각하지 않는다
+assert.equal((await getDocs(collection({}, M, 'accounts'))).size, 60);
+assert.equal((await getDocs(query(collection({}, M, 'accounts'), where('status', '==', 'paid')))).size, 56);
+u = await used(async () => assert.equal((await getDocs(query(collection({}, M, 'accounts'), where('studentId', '==', 'a')))).size, 5));
+assert.equal(u.query, 0, '전체를 받아 둔 뒤에는 조건 조회도 캐시에서');
+stopMine();
+ok('일부 → 전체 → 다른 조건: 빠지는 문서 없음, 전체를 받은 뒤에는 다시 묻지 않음');
+
+// 16. 최근 몇 개만: 새 것이 생기면 밀려나고, 다시 묻지 않는다
+const G = `classes/G${Date.now()}`;
+await outside(Array.from({ length: 40 }, (_, i) => ({ type: 'set', path: `${G}/trades/t${String(i).padStart(2, '0')}`, data: { studentId: i % 2 ? 'a' : 'b', at: i } })));
+const seenTop = [], seenOwn = [];
+const lastIds = (s) => s.docs.map((d) => d.id).join(',');
+let stopTop, stopOwn;
+sent = await sentBy(async () => {
+  stopTop = onSnapshot(query(collection({}, G, 'trades'), orderBy('at', 'desc'), limit(3)), (s) => seenTop.push(lastIds(s)));
+  stopOwn = onSnapshot(query(collection({}, G, 'trades'), where('studentId', '==', 'a'), orderBy('at', 'desc'), limit(3)), (s) => seenOwn.push(lastIds(s)));
+  await until(() => seenTop.length && seenOwn.length, '최근 거래'); await sleep(300);
+});
+assert.equal(seenTop.at(-1), 't39,t38,t37'); assert.equal(seenOwn.at(-1), 't39,t37,t35');
+assert.ok(OLD ? sent >= 40 : sent <= 12, `받은 문서 ${sent}개`);
+u = await used(async () => { await outside([{ type: 'set', path: `${G}/trades/t99`, data: { studentId: 'a', at: 99 } }]); await until(() => seenTop.at(-1) === 't99,t39,t38' && seenOwn.at(-1) === 't99,t39,t37', '새 거래'); });
+assert.deepEqual(u, { get: 0, query: 0, commit: 1 });
+await fetch(`${B}/__test/drop-sockets`); await sleep(100);
+await outside([{ type: 'delete', path: `${G}/trades/t99` }]);
+await until(() => seenTop.at(-1) === 't39,t38,t37', '재연결 뒤 최근 거래');
+stopTop(); stopOwn();
+ok(`최근 3개만 받기: 40건 두 목록에 ${sent}건 받음(연결 전후 두 번) · 새 거래·재연결도 맞음`);
+
+// 17. 트랜잭션 안의 목록 읽기: 방금 지워졌거나 조건에서 벗어난 문서를 붙들고 있지 않는다
+const keep = onSnapshot(mineQ, () => {}); await sleep(200);
+await outside([{ type: 'update', path: `${M}/accounts/k2`, data: { status: 'paid' } }, { type: 'delete', path: `${M}/accounts/k3` }]);
+assert.equal(await runTransaction({}, async (tx) => { const s = await tx.get(mineQ); tx.set(doc({}, M, 'accounts', 'made'), { studentId: 'a', status: 'active' }); return ids(s); }), 'new');
+assert.equal((await getDoc(doc({}, M, 'accounts', 'k2'))).data().status, 'paid', '조건에서 벗어났을 뿐 지워진 것이 아님');
+keep();
+ok('트랜잭션의 조건 목록: 지워진 것·벗어난 것은 빠지고, 벗어난 문서는 그대로 읽힘');
+
+// 18. 학생 이름은 주소에 붙이지 않는다(주소는 접속 기록에 남는다)
+assert.equal((await getDocs(query(collection({}, C, 'students'), where('name', '==', '가')))).size, 1);
+assert.ok(!urls.some((x) => x.includes('가')), '이름이 주소에 들어감');
+assert.ok(urls.some((x) => x.includes('match={"studentId":"a","status":"active"}')), '조건이 주소에 붙어야 함');
+ok('이름으로 찾기는 주소에 이름을 남기지 않음');
+
+// 19. 알림이 응답보다 늦어도 트랜잭션은 서버에 있는 그대로 읽는다
+const R = `classes/R${Date.now()}`, lend = (id, status = 'active', studentId = 'a') => ({ type: 'set', path: `${R}/loans/${id}`, data: { studentId, status } });
+await outside([lend('l1'), lend('l2'), lend('l3'), lend('z', 'active', 'b')]);
+const openLoans = query(collection({}, R, 'loans'), where('studentId', '==', 'a'), where('status', '==', 'active'));
+const held = [onSnapshot(openLoans, () => {}), onSnapshot(collection({}, R, 'loans'), () => {})]; await sleep(300);
+await fetch(`${B}/__test/slow?notify=700`);
+await outside([{ type: 'update', path: `${R}/loans/l1`, data: { status: 'paid' } }, { type: 'delete', path: `${R}/loans/l2` }]);
+const late = await runTransaction({}, async (tx) => ids(await tx.get(openLoans)));
+assert.equal(late, 'l3', `갚은 것·지워진 것이 남음: ${late}`);
+const l1 = await getDoc(doc({}, R, 'loans', 'l1'));
+assert.ok(l1.exists() && l1.data().status === 'paid', '갚은 대출이 지워진 것으로 보임');
+assert.equal(await runTransaction({}, async (tx) => ids(await tx.get(collection({}, R, 'loans')))), 'l1,l3,z', '전체 목록에 지워진 문서가 남음');
+await sleep(750); await fetch(`${B}/__test/slow`);
+ok('알림이 0.7초 늦어도 트랜잭션은 갚은 대출·지워진 대출을 빼고 읽음');
+
+// 20. 조회가 오가는 사이에 생긴 문서를 늦게 온 응답이 지우지 않는다
+for (const [label, from] of [['조건', openLoans], ['전체', collection({}, R, 'loans')]]) {
+  await fetch(`${B}/__test/slow?query=300`);
+  const reading = runTransaction({}, async (tx) => { await tx.get(from); });
+  await sleep(120);
+  await outside([lend(`new-${label === '조건' ? 1 : 2}`)]);
+  await reading;
+  assert.equal(ids(await getDocs(openLoans)), label === '조건' ? 'l3,new-1' : 'l3,new-1,new-2', `${label} 조회 중에 생긴 대출이 사라짐`);
+}
+held.forEach((f) => f());
+ok('조회 중에 생긴 대출이 늦게 온 옛 응답에 지워지지 않음');
+
+// 21. 최근 몇 개 목록에서 지우면 그다음 것이 올라와 빈자리를 채운다. 나갔다 와도 맞다
+const P = `classes/P${Date.now()}`, topQ = query(collection({}, P, 'polls'), orderBy('at', 'desc'), limit(3));
+await outside(Array.from({ length: 8 }, (_, i) => ({ type: 'set', path: `${P}/polls/p${i}`, data: { at: i } })));
+const seenP = []; const stopP = onSnapshot(topQ, (s) => seenP.push(lastIds(s)));
+await until(() => seenP.at(-1) === 'p7,p6,p5', '최근 투표'); await sleep(200);
+await deleteDoc(doc({}, P, 'polls', 'p7'));
+await until(() => seenP.at(-1) === 'p6,p5,p4', `내가 지운 뒤 빈자리: ${seenP.at(-1)}`);
+u = await used(async () => {
+  await outside(['p6', 'p5', 'p4'].map((id) => ({ type: 'delete', path: `${P}/polls/${id}` })));
+  await until(() => seenP.at(-1) === 'p3,p2,p1', `한꺼번에 지운 뒤 빈자리: ${seenP.at(-1)}`); await sleep(100);
+});
+assert.ok(u.query <= 2, `세 개를 지웠는데 조회 ${u.query}번`);
+stopP();
+await outside([{ type: 'delete', path: `${P}/polls/p3` }]); await sleep(100);
+assert.equal(lastIds(await getDocs(topQ)), 'p2,p1,p0');
+ok(`최근 3개 목록: 지운 만큼 다음 것이 올라옴(세 개 지우고 조회 ${u.query}번)`);
+
+// 21-2. 목록을 받는 중에 지우기가 와도 빈 목록이 비치지 않고, 그때 나갔다 와도 한 줄 모자라지 않는다
+const W = `classes/W${Date.now()}`, winQ = query(collection({}, W, 'polls'), orderBy('at', 'desc'), limit(3));
+await outside(Array.from({ length: 8 }, (_, i) => ({ type: 'set', path: `${W}/polls/p${i}`, data: { at: i } })));
+const seenW = []; let stopW = onSnapshot(winQ, (s) => seenW.push(lastIds(s)));
+await until(() => seenW.at(-1) === 'p7,p6,p5', '최근 투표'); await sleep(200);
+await fetch(`${B}/__test/slow?query=400`); await fetch(`${B}/__test/drop-sockets`);
+for (let i = 0; i < 100 && !(await stats()).sockets.includes(W); i++) await sleep(20); // 다시 붙어 목록을 받는 중
+await sleep(60); await outside([{ type: 'delete', path: `${W}/polls/p6` }]);
+await until(() => seenW.at(-1) === 'p7,p5,p4', `받는 중에 지움: ${seenW.join(' → ')}`);
+assert.ok(!seenW.includes(''), `빈 목록이 비침: ${seenW.join(' → ')}`);
+const keepW = onSnapshot(doc({}, W, 'students', 'x'), () => {}); // 연결은 그대로 둔다
+stopW(); await outside([{ type: 'delete', path: `${W}/polls/p7` }]); await sleep(100);
+await fetch(`${B}/__test/slow?query=300`);
+stopW = onSnapshot(winQ, () => {}); await sleep(80);
+await outside([{ type: 'delete', path: `${W}/polls/p5` }]); await sleep(80); stopW(); await sleep(400);
+seenW.length = 0; stopW = onSnapshot(winQ, (s) => seenW.push(lastIds(s)));
+await until(() => seenW.at(-1) === 'p4,p3,p2', `나갔다 온 뒤: ${seenW.at(-1)}`);
+stopW(); keepW();
+ok('목록을 받는 중에 지워도 빈 목록이 비치지 않고, 나갔다 와도 세 개가 다 보임');
+
+// 22. 서버가 조건을 일부만 알아도(개수 제한은 모름) 내 것만 받은 목록을 반 전체로 착각하지 않는다
+const H = `classes/H${Date.now()}`;
+await outside(Array.from({ length: 20 }, (_, i) => ({ type: 'set', path: `${H}/trades/h${i}`, data: { studentId: i % 2 ? 'a' : 'b', at: i } })));
+await fetch(`${B}/__test/slow?nolimit=1`);
+const hold = onSnapshot(doc({}, H, 'students', 'x'), () => {}); await sleep(200);
+assert.equal((await getDocs(query(collection({}, H, 'trades'), where('studentId', '==', 'a'), orderBy('at', 'desc'), limit(3)))).size, 3);
+assert.equal(lastIds(await getDocs(query(collection({}, H, 'trades'), orderBy('at', 'desc'), limit(4)))), 'h19,h18,h17,h16');
+assert.equal((await getDocs(collection({}, H, 'trades'))).size, 20);
+hold(); await fetch(`${B}/__test/slow`);
+ok('조건을 일부만 아는 서버: 내 거래만 받고 반 전체로 착각하지 않음');
+
+console.log(`\n모두 통과 (${n}개${OLD ? ', 옛 서버' : ''})`);
 process.exit(0);
