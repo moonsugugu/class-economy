@@ -82,6 +82,9 @@ const SPARES = { [DEMO_STUDENT_ID]: ['class_plant', 'room_globe'] };
 const CLASS_SPACE = [
   ['0-3', 'class_notice', 's3'], ['0-7', 'class_library', 's2'], ['4-5', 'room_roundtable', 's6'], ['2-10', 'class_aquarium', DEMO_STUDENT_ID],
 ];
+// 오늘의 문제를 이미 다 푼 친구와 맞힌 수. 김하나는 아직 안 풀어서 바로 풀어 볼 수 있다.
+const QUIZ_IDS = ['math-6-1-001', 'math-6-1-002', 'math-6-2-001', 'korean-6-1-001', 'korean-6-2-001'];
+const QUIZ_OK = { s2: 4, s3: 5, s6: 3 };
 const TEAMS = autoTeams(STUDENTS.map((s) => s[0]), 2);
 const powerOf = (id) => heroBattlePower(HEROES[id]);
 const placed = (map = {}) => Object.fromEntries(Object.entries(map).map(([key, id]) => [key, { id, rot: 0 }]));
@@ -103,6 +106,7 @@ export function seed(now = Date.now()) {
     lotteryDistributionRate: DEFAULT_LOTTERY_DISTRIBUTION_RATE, lotterySupportFund: 0,
     decoContest: { weekKey, theme: CONTEST_THEMES[0], status: 'voting', winners: [] },
     teams: TEAMS.teams, classSpaceGoal: 10, classSpaceRewardText: '다 채우면 자유 시간 10분',
+    quiz: { on: true, grade: 6, semester: 0, subjects: ['korean', 'math'], units: [], count: 5, reward: 1, tickets: 1 },
     createdAt: now - 30 * DAY,
   };
 
@@ -130,6 +134,7 @@ export function seed(now = Date.now()) {
       ...(HEROES[id] ? { rpg: HEROES[id] } : {}),
       ...(CROPS[id] ? { crops: Object.fromEntries(Object.entries(CROPS[id]).map(([key, [seedId, growth]]) => [key, { seed: seedId, growth, at: now - 4 * DAY }])) } : {}),
       ...(id === DEMO_STUDENT_ID ? { records: { wins: 49 } } : {}), // 한 판만 더 이기면 「50번 승리」
+      ...(QUIZ_OK[id] === undefined ? {} : { quizDay: { date: today, ids: QUIZ_IDS, picks: QUIZ_IDS.map(() => 0), ok: QUIZ_OK[id], paid: QUIZ_OK[id], tickets: QUIZ_OK[id] === QUIZ_IDS.length ? 1 : 0 } }),
       createdAt: now - 20 * DAY + i,
     };
   });

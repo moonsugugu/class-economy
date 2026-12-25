@@ -6,6 +6,7 @@ import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import { HERO_TICKET_MAX, addHeroTickets, heroMissionTickets, heroTickets } from '../../lib/heroPlus.js';
 import Icon from '../../components/Icon.jsx';
+import QuizPanel from './QuizPanel.jsx';
 
 const missionPath = (classId) => collection(db, 'classes', classId, 'missions');
 const submissionPath = (classId) => collection(db, 'classes', classId, 'missionSubmissions');
@@ -192,6 +193,8 @@ export default function MissionsTab({ klass }) {
           <button type="submit" disabled={busy === 'create'} className="md:col-span-2 rounded-2xl bg-indigo-700 px-4 py-3 font-bold text-white shadow disabled:opacity-40">{busy === 'create' ? '등록 중…' : '오늘의 미션 등록'}</button>
         </form>
       </section>
+
+      <QuizPanel klass={klass} />
 
       {missions.map((mission) => {
         const missionSubmissions = submissionsByMission.get(mission.id) || [];

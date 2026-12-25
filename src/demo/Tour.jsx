@@ -26,7 +26,7 @@ const STEPS = {
     { target: 's-shop', route: '/student/shop', title: '상점', body: '선생님이 올린 상품을 학급 화폐로 사요. 사면 선생님 알림에 바로 떠요.' },
     { target: 's-bank', route: '/student/bank', title: '은행', body: '예금은 7일마다 이자가 붙어요. 아래로 내리면 적금과 대출, 환전소도 있어요.' },
     { target: 's-stocks', route: '/student/stocks', title: '주식', body: '가진 주식의 값과 수익이 보여요. 아래 목록에서 종목을 골라 사고팔아요.' },
-    { target: 's-mission', route: '/student/missions', title: '오늘 미션', body: '선생님이 낸 미션을 시간 안에 하고 완료를 누르면, 확인 뒤 상금을 받아요.' },
+    { target: 's-mission', route: '/student/missions', title: '오늘 미션', body: '선생님이 낸 미션을 시간 안에 하고 완료를 누르면, 확인 뒤 상금을 받아요. 맨 위 「오늘의 문제」는 다 풀면 바로 받아요.' },
     { target: 's-room', route: '/student/room', title: '내 공간', body: '번 돈으로 방을 꾸며요. 정원·교실·카페로 넓혀 가고 친구 방에 놀러 갈 수도 있어요.' },
   ],
 };

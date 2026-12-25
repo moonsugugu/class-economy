@@ -20,7 +20,8 @@ import { grossPay, taxOf } from '../../lib/jobs';
 import { TAX_PARTS, TAX_LEDGER_ID, taxRates } from '../../lib/taxes';
 import { isActiveStudent } from '../../lib/studentState';
 import { ITEM_MAP } from '../../lib/items';
-import { HERO_ITEM_MAP, normalizeHero, heroItemValue } from '../../lib/hero';
+import { HERO_ITEM_MAP, heroDateKey, normalizeHero, heroItemValue } from '../../lib/hero';
+import { quizDayOf, quizDone, quizSettings } from '../../lib/quizDay.js';
 import { keepBossKills } from '../../lib/records';
 import { PRICE_MODE_PERCENT, PRICE_MODE_UNIT, pricePolicyLabel } from '../../lib/pricing';
 import { loanDueAmount } from '../../lib/loans.js';
@@ -728,6 +729,11 @@ function StudentsTab({ klass }) {
           <span className="basis-full text-xs text-gray-400">
             표의 열 제목을 누르면 해당 기준으로 정렬되고, 같은 열을 다시 누르면 반대 순서로 바뀝니다.
           </span>
+          {quizSettings(klass).on && (
+            <span className="basis-full text-sm text-indigo-700">
+              오늘의 문제: 오늘 {activeStudents.filter((s) => quizDone(quizDayOf(s, heroDateKey()))).length}명이 다 풀었어요.
+            </span>
+          )}
         </div>
         <div data-tour="t-list" className="overflow-hidden rounded-2xl border border-gray-100">
           <table className="w-full table-fixed text-left text-[10px] leading-tight">

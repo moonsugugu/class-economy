@@ -4,6 +4,7 @@ import { useOutletContext } from 'react-router-dom';
 import { db } from '../../firebase';
 import { fmt } from '../../lib/util';
 import Icon from '../../components/Icon.jsx';
+import QuizCard from '../../components/QuizCard.jsx';
 
 const remainingLabel = (deadlineAt, now) => {
   const left = Math.max(0, Number(deadlineAt) - now);
@@ -91,6 +92,7 @@ export default function MissionsPage() {
 
   return (
     <div className="space-y-4">
+      <QuizCard klass={klass} student={student} />
       <section className="rounded-3xl bg-indigo-700 p-5 text-white shadow-xl">
         <div className="flex items-center gap-3">
           <Icon name="target" size={34} />
