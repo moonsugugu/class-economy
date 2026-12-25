@@ -134,7 +134,7 @@ export function seed(now = Date.now()) {
       ...(HEROES[id] ? { rpg: HEROES[id] } : {}),
       ...(CROPS[id] ? { crops: Object.fromEntries(Object.entries(CROPS[id]).map(([key, [seedId, growth]]) => [key, { seed: seedId, growth, at: now - 4 * DAY }])) } : {}),
       ...(id === DEMO_STUDENT_ID ? { records: { wins: 49 } } : {}), // 한 판만 더 이기면 「50번 승리」
-      ...(QUIZ_OK[id] === undefined ? {} : { quizDay: { date: today, ids: QUIZ_IDS, picks: QUIZ_IDS.map(() => 0), ok: QUIZ_OK[id], paid: QUIZ_OK[id], tickets: QUIZ_OK[id] === QUIZ_IDS.length ? 1 : 0 } }),
+      ...(QUIZ_OK[id] === undefined ? {} : { quizDay: { date: today, ids: QUIZ_IDS, done: QUIZ_IDS.length, ok: QUIZ_OK[id], paid: QUIZ_OK[id], tickets: QUIZ_OK[id] === QUIZ_IDS.length ? 1 : 0 } }),
       createdAt: now - 20 * DAY + i,
     };
   });

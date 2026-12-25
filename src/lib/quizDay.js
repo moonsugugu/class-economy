@@ -1,7 +1,7 @@
 // 오늘의 문제 — 하루 몇 문제를 풀면 학급 화폐와 용사 전투권을 받는다. 선생님이 켠 학급에만 나온다.
 // 문제 자료는 public/quizbank 에 복사해 둔 공통 문제은행이다. 틀린 문제는 여기서 고치지 말고 coderule 저장소의 원본을 고친다.
 // 저장: 학급 문서 quiz{on,grade,semester,subjects,units,count,reward,tickets}
-//       학생 문서 quizDay{date,ids,picks,ok} — 다 풀면 paid(받은 돈)·tickets(받은 전투권)가 붙는다. 날마다 덮어쓴다.
+//       학생 문서 quizDay{date,ids,done,ok} — done 은 푼 문제 수, ok 는 맞힌 수. 고른 답은 저장하지 않는다. 다 풀면 paid(받은 돈)·tickets(받은 전투권)가 붙는다. 날마다 덮어쓴다.
 import { mixChoices, pick, shuffled } from '../../public/quizbank/quizbank.mjs';
 import { seededRandom } from './hero.js';
 import { addHeroTickets, heroTickets } from './heroPlus.js';
@@ -90,22 +90,25 @@ export function loadQuizFile(name) {
 }
 
 /* ===== 학생 진행과 보상 ===== */
-/** 오늘 푼 기록. 오늘 답한 문제가 없으면 null. */
-export const quizDayOf = (student, today) => (student?.quizDay?.date === today ? student.quizDay : null);
-export const quizDone = (day) => Boolean(day) && day.picks.length >= day.ids.length;
+/** 오늘 푼 기록. 오늘 답한 문제가 없거나 기록이 망가졌으면 null. */
+export const quizDayOf = (student, today) => {
+  const day = student?.quizDay;
+  return day?.date === today && Array.isArray(day.ids) && Number.isInteger(day.done) ? day : null;
+};
+export const quizDone = (day) => Boolean(day) && day.done >= day.ids.length;
 
 /**
  * 답 하나를 저장할 때 학생 문서에 쓸 값. 저장하면 안 되면 까닭(문자열).
  * 거래 안에서 방금 읽은 학생으로 불러야 한다. 그래야 두 창에서 풀거나 다시 보내도 한 문제는 한 번만, 돈은 한 번만 들어간다.
- * at 은 몇 번째 문제인지, choice 는 화면에서 고른 보기 자리(0~3). 돈은 미션 승인처럼 세금 없이 현금에 더한다.
+ * at 은 몇 번째 문제인지. 돈은 미션 승인처럼 세금 없이 현금에 더한다.
  */
-export function answerQuiz({ student, klass, today, ids, at, choice, correct }) {
+export function answerQuiz({ student, klass, today, ids, at, correct }) {
   const settings = quizSettings(klass);
   if (!settings.on) return '선생님이 오늘의 문제를 껐어요.';
-  const day = quizDayOf(student, today) || { date: today, ids, picks: [], ok: 0 };
+  const day = quizDayOf(student, today) || { date: today, ids, done: 0, ok: 0 };
   if (quizDone(day)) return '오늘 문제는 이미 다 풀었어요.';
-  if (day.picks.length !== at || day.ids[at] !== ids[at]) return '이미 답한 문제예요. 이어서 풀어 주세요.';
-  const next = { ...day, picks: [...day.picks, choice], ok: day.ok + (correct ? 1 : 0) };
+  if (day.done !== at || day.ids[at] !== ids[at]) return '이미 답한 문제예요. 이어서 풀어 주세요.';
+  const next = { ...day, done: day.done + 1, ok: day.ok + (correct ? 1 : 0) };
   if (!quizDone(next)) return { quizDay: next };
   const paid = next.ok * settings.reward;
   const tickets = addHeroTickets(student.rpg, next.ok === next.ids.length ? settings.tickets : 0);

@@ -94,7 +94,7 @@ classes/{classId}
   │    ├─ treasure{date,found[]} — 오늘 보물을 찾은 친구 방
   │    ├─ limitedGot{아이템id: 날짜} — 한정 상인에게서 산 물건과 산 날짜(물건마다 한 번, 환불 안 됨)
   │    ├─ daily{date,c{의뢰id: 횟수},claimed[],bonus} — 오늘의 의뢰 진행·받은 보상·보너스를 받았는지(날짜가 바뀌면 처음부터)
-  │    ├─ quizDay{date,ids[],picks[],ok,paid,tickets} — 오늘의 문제: 그날 뽑은 문제 번호, 화면에서 고른 보기 자리(0~3), 맞힌 수. 다 풀면 받은 돈(paid)·전투권(tickets)이 붙는다. 날마다 덮어쓰며 따로 쌓지 않는다
+  │    ├─ quizDay{date,ids[],done,ok,paid,tickets} — 오늘의 문제: 그날 뽑은 문제 번호, 푼 문제 수, 맞힌 수(고른 답은 저장하지 않는다). 다 풀면 받은 돈(paid)·전투권(tickets)이 붙는다. 날마다 덮어쓰며 따로 쌓지 않는다
   │    ├─ teamId — 속한 모둠. 학급의 teams 에 없는 값이면 모둠이 없는 것으로 본다
   │    ├─ teamRaidDay — 모둠 보스를 마지막으로 공격한 날(모둠을 옮겨도 하루 한 번)
   │    ├─ records{wins,bossKills,duelWins,raidHits,guestbooks} — 기록 책 누적 횟수
@@ -115,7 +115,7 @@ classes/{classId}
 ## 문제은행 (`public/quizbank/`)
 - 문수네집 공통 문제은행(`coderule` 저장소의 `quizbank/`)을 복사한 것입니다. **여기서 고치지 말고** 원본을 고친 뒤 다시 복사합니다. 화면에는 `문제: ChubbyEdu 문제은행` 을 적습니다.
 - 뽑기·채점·상금 규칙은 `src/lib/quizDay.js`, 시험은 `node --test dev/quiz.test.mjs` 입니다. 문제는 학생·날짜로 정해져 새로 고쳐도 같습니다. 정답이 든 파일을 브라우저가 읽으므로 아래의 교실 신뢰 모델을 따릅니다.
-- 이름이 바뀌지 않는 파일이라 `server.mjs` 는 1시간만 캐시하게 합니다(1년 캐시는 `/assets/` 만).
+- 이름이 바뀌지 않는 파일이라 `server.mjs` 는 일주일만 캐시하게 합니다(1년 캐시는 `/assets/` 만).
 
 ## 보안에 대한 참고
 학생이 로그인 없이 참여하는 구조이므로 학급 하위 데이터는 열려 있는 **교실 신뢰 모델**입니다(학급 코드를 아는 사람만 접근한다고 가정). 학교 밖 공개 서비스로 확장하려면 학생용 익명 인증(Anonymous Auth) + 세분화된 규칙 도입을 권장합니다.

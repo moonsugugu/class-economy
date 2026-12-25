@@ -46,6 +46,7 @@ export default function QuizPanel({ klass }) {
 
   const submit = () => {
     if (!picked.length) return flash('과목을 하나 이상 골라 주세요.');
+    if (String(form.reward).trim() === '') return flash('한 문제 상금을 적어 주세요. 상금 없이 하려면 0을 적습니다.');
     return save({ ...form, on: true, subjects: picked, units: units.length === allUnits.length ? [] : units },
       saved.on ? '오늘의 문제 설정을 저장했습니다.' : '오늘의 문제를 켰습니다. 학생의 오늘 미션 화면 맨 위에 나옵니다.');
   };
@@ -136,7 +137,7 @@ export default function QuizPanel({ klass }) {
             </label>
           </div>
           <p className="text-xs leading-5 text-gray-500">
-            한 학생이 하루에 많게는 {fmt(form.count * Math.max(0, Math.floor(Number(form.reward) || 0)))}{klass.currency}까지 받습니다. 오늘 이미 풀기 시작한 학생에게는 바뀐 학년·과목·문제 수가 내일부터 적용됩니다. 몇 명이 풀었는지는 「학생」 메뉴의 학생 목록 위에 나옵니다.
+            한 학생이 하루에 많게는 {fmt(form.count * Math.max(0, Math.floor(Number(form.reward) || 0)))}{klass.currency}까지 받습니다. 오늘 이미 풀기 시작한 학생에게는 바뀐 학년·과목·문제 수가 내일부터 적용되고, 상금과 전투권은 저장하면 바로 적용됩니다. 몇 명이 풀었는지는 「학생」 메뉴의 학생 목록 위에 나옵니다.
           </p>
           <button type="button" onClick={submit} disabled={busy} className={btn + ' w-full bg-indigo-700 text-white'}>{busy ? '저장 중…' : saved.on ? '저장' : '저장하고 켜기'}</button>
         </div>

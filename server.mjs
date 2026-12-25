@@ -64,9 +64,10 @@ async function serveStatic(req, res, pathname) {
     const info = await stat(filePath);
     res.writeHead(200, {
       'Content-Type': MIME[extname(filePath).toLowerCase()] || 'application/octet-stream',
-      // 이름이 바뀌지 않는 파일(문제은행 /quizbank/…)을 1년 붙잡아 두면 문제를 고쳐도 안 바뀐다. 오래 두는 것은 /assets/ 뿐이다.
+      // 이름이 바뀌지 않는 파일을 1년 붙잡아 두면 고쳐도 안 바뀐다. 1년은 /assets/ 만, 날마다 읽는 문제은행은 일주일.
       'Cache-Control': extname(filePath).toLowerCase() === '.html' ? 'no-cache'
-        : pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+        : pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable'
+          : `public, max-age=${pathname.startsWith('/quizbank/') ? 604800 : 3600}`,
       'Content-Length': info.size,
     });
     if (req.method === 'HEAD') {

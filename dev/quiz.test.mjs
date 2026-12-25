@@ -24,7 +24,7 @@ const klass = { id: 'c1', salary: 100, quiz };
 const today = '2026-12-25', ids = ['a-1', 'a-2', 'a-3'];
 /** 답을 차례로 넣은 학생. marks 는 문제마다 맞았는지. */
 const solve = (student, marks, options = {}) => marks.reduce((s, correct, at) => {
-  const patch = answerQuiz({ student: s, klass, today, ids, at, choice: 0, correct, ...options });
+  const patch = answerQuiz({ student: s, klass, today, ids, at, correct, ...options });
   assert.equal(typeof patch, 'object', patch);
   return { ...s, ...patch };
 }, student);
@@ -89,12 +89,12 @@ test('다 풀었을 때 한 번만, 맞힌 만큼 준다', () => {
   const two = solve(start, [true, false]);
   assert.deepEqual([two.cash, two.rpg.tickets, two.quizDay.paid], [10.5, 2, undefined]);
   const end = solve(start, [true, false, true]);
-  assert.deepEqual(end.quizDay, { date: today, ids, picks: [0, 0, 0], ok: 2, paid: 4, tickets: 0 });
+  assert.deepEqual(end.quizDay, { date: today, ids, done: 3, ok: 2, paid: 4, tickets: 0 });
   assert.deepEqual([end.cash, end.rpg.tickets], [14.5, 2]);
   const all = solve(start, [true, true, true]);
   assert.deepEqual([all.cash, all.quizDay.tickets, all.rpg], [16.5, 1, { tickets: 3, name: '하나' }]);
   // 다 틀리면 돈과 전투권 칸을 건드리지 않는다
-  const none = answerQuiz({ student: solve(start, [false, false]), klass, today, ids, at: 2, choice: 1, correct: false });
+  const none = answerQuiz({ student: solve(start, [false, false]), klass, today, ids, at: 2, correct: false });
   assert.deepEqual(Object.keys(none), ['quizDay']);
   // 용사가 없는 학생도 미션 승인과 같이 전투권을 받는다
   assert.deepEqual(solve({ cash: 0 }, [true, true, true]).rpg, { tickets: 1 });
@@ -109,7 +109,7 @@ test('전투권은 10장까지만', () => {
 
 test('같은 답을 두 번 보내거나, 다 푼 뒤에 또 보내거나, 꺼진 뒤에 보내면 저장하지 않는다', () => {
   const one = solve({ cash: 0 }, [true]);
-  const send = (student, at, more = {}) => answerQuiz({ student, klass, today, ids, at, choice: 0, correct: true, ...more });
+  const send = (student, at, more = {}) => answerQuiz({ student, klass, today, ids, at, correct: true, ...more });
   assert.match(send(one, 0), /이미 답한 문제/);
   assert.match(send(one, 2), /이미 답한 문제/);
   assert.match(send(one, 1, { ids: ['b-1', 'b-2', 'b-3'] }), /이미 답한 문제/); // 다른 창이 다른 문제로 시작했을 때
@@ -122,16 +122,17 @@ test('같은 답을 두 번 보내거나, 다 푼 뒤에 또 보내거나, 꺼�
 test('푸는 도중 설정이 바뀌면 문제는 그대로, 상금은 다 푼 때의 설정으로', () => {
   const one = solve({ cash: 0 }, [true]);
   const changed = { ...klass, quiz: { ...quiz, count: 10, reward: 7, tickets: 2 } };
-  const two = { ...one, ...answerQuiz({ student: one, klass: changed, today, ids, at: 1, choice: 0, correct: true }) };
-  const end = answerQuiz({ student: two, klass: changed, today, ids, at: 2, choice: 0, correct: true });
+  const two = { ...one, ...answerQuiz({ student: one, klass: changed, today, ids, at: 1, correct: true }) };
+  const end = answerQuiz({ student: two, klass: changed, today, ids, at: 2, correct: true });
   assert.deepEqual([end.quizDay.ids, end.quizDay.paid, end.quizDay.tickets, end.cash], [ids, 21, 2, 21]);
 });
 
 test('날짜가 바뀌면 처음부터', () => {
   const end = solve({ cash: 0 }, [true, true, true]);
   assert.equal(quizDayOf(end, '2026-12-26'), null);
-  const next = answerQuiz({ student: end, klass, today: '2026-12-26', ids: ['z-1', 'z-2'], at: 0, choice: 3, correct: false });
-  assert.deepEqual(next, { quizDay: { date: '2026-12-26', ids: ['z-1', 'z-2'], picks: [3], ok: 0 } });
+  const next = answerQuiz({ student: end, klass, today: '2026-12-26', ids: ['z-1', 'z-2'], at: 0, correct: false });
+  assert.deepEqual(next, { quizDay: { date: '2026-12-26', ids: ['z-1', 'z-2'], done: 1, ok: 0 } });
+  assert.equal(quizDayOf({ quizDay: { date: '2026-12-26' } }, '2026-12-26'), null, '망가진 기록은 없는 것으로 본다');
 });
 
 test('저장소까지 붙여서: 두 창이 한꺼번에 마지막 답을 보내도 돈은 한 번, 다음 날에는 지난 지급 기록이 남지 않는다', async () => {
@@ -141,7 +142,7 @@ test('저장소까지 붙여서: 두 창이 한꺼번에 마지막 답을 보내
   const read = async () => (await getDoc(ref)).data();
   const send = (at, date = today) => runTransaction({}, async (tx) => {
     const student = (await tx.get(ref)).data();
-    const patch = answerQuiz({ student, klass: (await getDoc(classRef)).data(), today: date, ids, at, choice: 0, correct: true });
+    const patch = answerQuiz({ student, klass: (await getDoc(classRef)).data(), today: date, ids, at, correct: true });
     if (typeof patch === 'string') throw new Error(patch);
     tx.update(ref, patch);
   });
@@ -156,7 +157,7 @@ test('저장소까지 붙여서: 두 창이 한꺼번에 마지막 답을 보내
   assert.equal(after.rpg.name, before.rpg.name);
   assert.equal(after.quizDay.paid, 6);
   await send(0, '2026-12-26');
-  assert.deepEqual((await read()).quizDay, { date: '2026-12-26', ids, picks: [0], ok: 1 });
+  assert.deepEqual((await read()).quizDay, { date: '2026-12-26', ids, done: 1, ok: 1 });
   assert.equal((await read()).cash, after.cash);
   stop();
 });

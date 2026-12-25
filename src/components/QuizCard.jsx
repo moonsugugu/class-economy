@@ -25,9 +25,9 @@ export default function QuizCard({ klass, student }) {
   const day = quizDayOf(student, today);
   // 날짜가 바뀌었거나 다른 창에서 다른 문제로 시작했으면 받아 둔 문제를 버리고 다시 연다
   const list = quiz?.date === today && (!day || day.ids.join() === quiz.list.map((q) => q.id).join()) ? quiz.list : null;
-  const at = answer ? answer.at : day ? day.picks.length : 0;
+  const at = answer ? answer.at : day ? day.done : 0;
   const question = list && list[at];
-  const saved = Boolean(answer && day && day.picks.length > answer.at);
+  const saved = Boolean(answer && day && day.done > answer.at);
   const correct = saved && answer.choice === question?.answer;
 
   const run = async (job) => {
@@ -55,7 +55,7 @@ export default function QuizCard({ klass, student }) {
       const patch = answerQuiz({
         student: current,
         klass: (await getDoc(doc(db, 'classes', klass.id))).data() || klass,
-        today, ids: list.map((q) => q.id), at, choice, correct: choice === question.answer,
+        today, ids: list.map((q) => q.id), at, correct: choice === question.answer,
       });
       if (typeof patch === 'string') throw new Error(patch);
       tx.update(studentRef, patch);
@@ -102,7 +102,7 @@ export default function QuizCard({ klass, student }) {
                 <b>{correct ? '맞았어요!' : `아쉬워요. 정답은 ${question.answer + 1}번이에요.`}</b>
                 {question.explanation && <span className="block break-words">{question.explanation}</span>}
               </div>
-              <button type="button" onClick={() => setAnswer(null)} className={primary}>{quizDone(day) ? '결과 보기' : '다음 문제'}</button>
+              <button type="button" onClick={() => setAnswer(null)} disabled={busy} className={primary}>{quizDone(day) ? '결과 보기' : '다음 문제'}</button>
             </div>
           )}
         </div>
@@ -144,7 +144,7 @@ export default function QuizCard({ klass, student }) {
         <Icon name="help" size={24} className="text-indigo-700" />
         <h2 className="flex-1 text-lg font-bold text-gray-800">오늘의 문제</h2>
         <span className="text-sm tabular-nums text-gray-500">
-          {question ? `${at + 1} / ${list.length}` : day ? `${day.picks.length} / ${day.ids.length}` : `${settings.count}문제`}
+          {question ? `${at + 1} / ${list.length}` : day ? `${day.done} / ${day.ids.length}` : `${settings.count}문제`}
         </span>
       </div>
       {body()}
